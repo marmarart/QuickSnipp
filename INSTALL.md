@@ -106,7 +106,29 @@ Nothing is left as a system service.
 
 ---
 
-## Global hotkey (Print Screen)
+## Global hotkey (Print Screen — like Windows)
+
+On **Ubuntu GNOME**, bind **both** PrintScreen and Super+Shift+S:
+
+```bash
+./scripts/setup-hotkey.sh
+```
+
+The app does **not** need to be running or minimized. GNOME starts
+`run.sh -s` when you press the key (same idea as a desktop shortcut).
+
+`./install.sh` asks whether to set this. Answering **y** is enough — you do
+not need an extra step after that.
+
+Remove / give Print back to GNOME’s built-in tool:
+
+```bash
+./scripts/remove-hotkey.sh
+```
+
+(Only run that if you want to undo the hotkeys.)
+
+### Manual (any desktop)
 
 ### GNOME (Ubuntu default)
 

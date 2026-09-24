@@ -70,4 +70,19 @@ echo "  Name:    QuickSnipp"
 echo "  Command: $APP_DIR/run.sh -s"
 echo "  Key:     Print  (or Super+Shift+S)"
 echo
+echo "Or bind PrintScreen + Super+Shift+S automatically (like Windows):"
+echo "  ./scripts/setup-hotkey.sh"
+echo "  (app does NOT need to stay open — GNOME starts it on key press)"
+echo
+if [ -t 0 ] && [ "${QUICKSNIPP_SKIP_HOTKEY:-}" != "1" ]; then
+    printf "Bind PrintScreen + Super+Shift+S to QuickSnipp now? [y/N] "
+    read -r ans || true
+    case "$ans" in
+        y|Y|yes|YES)
+            chmod +x scripts/setup-hotkey.sh scripts/remove-hotkey.sh 2>/dev/null || true
+            ./scripts/setup-hotkey.sh
+            ;;
+    esac
+fi
+echo
 echo "Docs: INSTALL.md"

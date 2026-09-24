@@ -14,5 +14,11 @@ rm -f "$BIN_DIR/quicksnipp"
 command -v update-desktop-database >/dev/null 2>&1 && \
     update-desktop-database "$DESKTOP_DIR" || true
 
+# Best-effort: remove GNOME PrintScreen binding if we installed it.
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "$ROOT/scripts/remove-hotkey.sh" ]; then
+    "$ROOT/scripts/remove-hotkey.sh" 2>/dev/null || true
+fi
+
 echo "Removed QuickSnipp from the app menu and ~/.local/bin."
 echo "The project folder itself was not deleted — remove it manually if you want."
