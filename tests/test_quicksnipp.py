@@ -12,10 +12,12 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 app = QApplication.instance() or QApplication([])
 
-from quicksnipp.editor import Canvas, EditorWindow, _snap_point
+from quicksnipp.canvas import Canvas, _snap_point
+from quicksnipp.editor import Canvas as EditorCanvas, EditorWindow, _snap_point as editor_snap
 from quicksnipp.main import main
 from quicksnipp.overlay import SnipSession
 from quicksnipp.record import even_rect, RecordError
+from quicksnipp.session_env import desktop_id, is_gnome, on_wayland, virtual_desktop
 
 
 class TestQuickSnipp(unittest.TestCase):
@@ -99,11 +101,43 @@ class TestQuickSnipp(unittest.TestCase):
         self.assertEqual(self.canvas.image().width(), 200)
         self.assertEqual(self.canvas.image().height(), 200)
 
+    def test_annotation_eraser(self):
+        # Base is white; paint a red blob on the working image (like a pen mark).
+        img = self.canvas.image()
+        for x in range(40, 80):
+            for y in range(40, 80):
+                img.setPixelColor(x, y, QColor("#ff0000"))
+        self.assertEqual(self.canvas.image().pixelColor(60, 60).name(), "#ff0000")
+        self.assertEqual(self.canvas._base.pixelColor(60, 60).name(), "#ffffff")
+
+        self.canvas.tool = "eraser"
+        self.canvas.pen_width = 10
+        self.canvas._push_undo()
+        self.canvas._erase_dab(QPoint(60, 60))
+        # Eraser restores the screenshot, not a blank hole.
+        self.assertEqual(self.canvas.image().pixelColor(60, 60).name(), "#ffffff")
+        self.assertEqual(len(self.canvas._undo), 1)
+
+    def test_blur_stays_under_eraser(self):
+        img = self.canvas.image()
+        for x in range(80, 120):
+            for y in range(80, 120):
+                img.setPixelColor(x, y, QColor("#000000"))
+        self.canvas._apply_blur(QRect(70, 70, 60, 60))
+        blurred = self.canvas.image().pixelColor(100, 100)
+        self.canvas._erase_dab(QPoint(100, 100))
+        # Blur is committed to the base, so eraser keeps the pixelated area.
+        self.assertEqual(
+            self.canvas.image().pixelColor(100, 100).name(),
+            blurred.name(),
+        )
+
     def test_editor_window_tools(self):
         win = EditorWindow()
         win.canvas.set_image(self.canvas.image())
         self.assertIn("pen", win.tool_actions)
         self.assertIn("highlighter", win.tool_actions)
+        self.assertIn("eraser", win.tool_actions)
         self.assertIn("blur", win.tool_actions)
         self.assertIn("step", win.tool_actions)
         self.assertIn("ellipse", win.tool_actions)
@@ -115,6 +149,8 @@ class TestQuickSnipp(unittest.TestCase):
         # Test tool switch
         win._set_tool("highlighter")
         self.assertEqual(win.canvas.tool, "highlighter")
+        win._set_tool("eraser")
+        self.assertEqual(win.canvas.tool, "eraser")
 
     def test_even_rect(self):
         r = even_rect(QRect(10, 20, 101, 51))
@@ -123,6 +159,17 @@ class TestQuickSnipp(unittest.TestCase):
         self.assertEqual(r, QRect(10, 20, 100, 50))
         with self.assertRaises(RecordError):
             even_rect(QRect(0, 0, 1, 1))
+
+    def test_editor_reexports_canvas(self):
+        self.assertIs(EditorCanvas, Canvas)
+        self.assertIs(editor_snap, _snap_point)
+
+    def test_session_env_helpers(self):
+        self.assertIsInstance(desktop_id(), str)
+        self.assertIsInstance(is_gnome(), bool)
+        self.assertIsInstance(on_wayland(), bool)
+        # Offscreen Qt may or may not expose screens; just ensure no crash.
+        _ = virtual_desktop()
 
     def test_snip_mode_accepts_on_release(self):
         img = QImage(800, 600, QImage.Format.Format_ARGB32_Premultiplied)

@@ -1,8 +1,17 @@
 # QuickSnipp
 
-A fast snipping tool for Ubuntu (Wayland and X11). Capture any part of the
+A fast snipping tool for Linux (Wayland and X11). Capture any part of the
 screen, annotate it, and copy it to the clipboard — nothing is saved unless
 you hit **Save**. **⏺ Video** records a selected region to `~/Videos`.
+
+**Free for everyone** (MIT). Install from GitHub on any PC or Raspberry Pi —  
+no store account required → **[INSTALL.md](INSTALL.md)**
+
+```bash
+git clone https://github.com/marmarart/QuickSnipp.git
+cd QuickSnipp
+./install.sh
+```
 
 ## Features
 
@@ -13,6 +22,7 @@ you hit **Save**. **⏺ Video** records a selected region to `~/Videos`.
   `wf-recorder` on wlroots, `ffmpeg` x11grab on X11.
 - Edit before you share:
   - **✏ Pen** & **🖍 Highlighter** (semi-transparent marker).
+  - **⌫ Eraser** (removes drawings / text / shapes only — snip underneath stays).
   - **➶ Arrow**, **╱ Line**, **▭ Rect**, **⬭ Circle**.
   - **① Step** numbers (auto-incrementing ①, ②, ③... badges for tutorials & bug reports).
   - **🅣 Text** (click to type directly on the canvas).
@@ -36,88 +46,30 @@ you hit **Save**. **⏺ Video** records a selected region to `~/Videos`.
   Mutter ScreenCast API — GNOME 47+ blocks the old silent screenshot API.
 - Optional: `grim` (wlroots), `spectacle` (KDE), `wf-recorder`, `ffmpeg` (X11).
 
-## 🚀 Quick Start (How to Run)
+## Install / update / uninstall
 
-**You do NOT need to uninstall anything!** If you already have it installed or cloned, it will use your updated code immediately.
+Full guide for **you, friends, and any other Linux user** (PC + Raspberry Pi,
+hotkeys, troubleshooting):
 
-### Option 1: Run directly from the terminal
-Open your terminal in the QuickSnipp folder and run:
-```bash
-./run.sh
-```
-*(On first run, this automatically creates the Python environment and installs all requirements).*
+→ **[INSTALL.md](INSTALL.md)**
 
----
-
-### Option 2: Add to your Linux App Menu (Recommended)
-Run this once:
-```bash
-./install.sh
-```
-Now **QuickSnipp** will appear in your application launcher / app grid just like any other Linux app!
-
----
-
-### Raspberry Pi 5 (same repo, not a second copy)
-
-Use **this same folder / same git clone**. There is no separate ARM tree.
-Pi 5 is 64-bit ARM; Intel/AMD PCs are amd64 — Python runs both. Pi OS uses
-**labwc** (not GNOME), so snips go through `grim` and video through `wf-recorder`.
-
-On the Pi (64-bit Raspberry Pi OS or Ubuntu):
+Quick version:
 
 ```bash
 git clone https://github.com/marmarart/QuickSnipp.git
 cd QuickSnipp
-chmod +x scripts/setup-pi.sh
-./scripts/setup-pi.sh    # installs grim, wf-recorder, PyQt6 (needs sudo)
-./install.sh             # app menu, same as on the PC
+./install.sh          # app menu + `quicksnipp` command
+./run.sh              # or open QuickSnipp from the app grid
 ```
 
-Later updates: `git pull` then `./run.sh` — same as the PC.
+Update later: `git pull` then `./install.sh`.  
+Remove launcher only: `./uninstall.sh`.
+
+Experimental Snap builds: [SNAP.md](SNAP.md).
 
 ---
 
-### Option 3: Snap (experimental, other PCs)
-
-A **classic** snap is in `snap/` so capture and video can work like the native
-app. It is **not** in the Snap Store yet (classic confinement needs Canonical’s
-manual review). Build or download the `.snap` and install with:
-
-```bash
-# Intel or AMD PC (same file):
-sudo snap install --classic --dangerous quicksnipp_1.2.0_amd64.snap
-# Raspberry Pi 5 / ARM64:
-sudo snap install --classic --dangerous quicksnipp_1.2.0_arm64.snap
-```
-
-Full steps: [SNAP.md](SNAP.md).
-
----
-
-## ⌨️ How to Set up Global Shortcut (PrintScreen or Super+Shift+S)
-
-You can trigger a snip anytime using your keyboard without opening a terminal or looking for the app.
-
-### On Ubuntu / GNOME:
-1. Open **Settings** → **Keyboard** → **View and Customize Shortcuts** (or **Custom Shortcuts**).
-2. Scroll to the bottom and click **Custom Shortcuts** → **＋ (Add Shortcut)**.
-3. Fill in:
-   - **Name:** `QuickSnipp`
-   - **Command:** `/absolute/path/to/QuickSnipp/run.sh -s` *(replace with your actual folder path)*
-   - **Shortcut:** Press `PrintScreen` (or `Super + Shift + S`)
-4. Click **Add**. Now pressing your hotkey instantly starts snipping!
-
-> **Tip (Silent instant clipboard copy):** Change the command to `/path/to/run.sh -c` to take a snip and copy it straight to your clipboard without even opening the editor!
-
-### On KDE Plasma:
-1. Open **System Settings** → **Shortcuts** → **Custom Shortcuts**.
-2. Click **Edit** → **New** → **Global Shortcut** → **Command/URL**.
-3. Set the trigger key (e.g. `PrintScreen`) and the action command to `/path/to/QuickSnipp/run.sh -s`.
-
----
-
-## 📖 Beginner's Tutorial: How to Use QuickSnipp
+## Beginner's tutorial: how to use QuickSnipp
 
 ### 1. Capture a Snip
 - Click **＋ New Snip** (or press `Ctrl+N` or your custom hotkey).
@@ -139,6 +91,7 @@ You can trigger a snip anytime using your keyboard without opening a terminal or
 
 ### 3. Annotate & Edit
 - **✏ Pen & 🖍 Highlighter:** Draw freehand or highlight text with translucent color.
+- **⌫ Eraser:** Brush over annotations to remove them; the original snip stays.
 - **➶ Arrow & ╱ Line:** Point to things (hold `Shift` for straight 45° angles).
 - **▭ Rect & ⬭ Circle:** Draw boxes or circles around items.
 - **① Step Badges:** Click anywhere to drop auto-incrementing numbered pins (①, ②, ③...).
@@ -192,18 +145,6 @@ You can trigger a snip anytime using your keyboard without opening a terminal or
 
 ---
 
-## 🗑️ How to Uninstall (If you ever want to)
-
-Since QuickSnipp is lightweight and clean, uninstalling is as simple as removing the desktop launcher:
-```bash
-rm -f ~/.local/share/applications/quicksnipp.desktop
-rm -f ~/.local/share/applications/io.github.marmarart.QuickSnipp.desktop
-rm -f ~/.local/share/icons/hicolor/scalable/apps/io.github.marmarart.QuickSnipp.svg
-```
-And then delete the project folder. No hidden background services or system bloat are left behind.
-
----
-
 ## Running Tests
 
 ```bash
@@ -227,9 +168,9 @@ Screen capture uses your session’s D-Bus APIs (XDG portal, GNOME Mutter
 ScreenCast). The compositor can still show a permission prompt. Nothing is
 sent off the machine.
 
-This repo is meant to be run from source (`./run.sh` / `./install.sh`). It is
-**not** published on Flathub or the Snap Store yet — those sandboxes make
-region capture and recording unreliable without extra permissions.
+**Recommended install for everyone:** clone from GitHub and run `./install.sh`
+(see [INSTALL.md](INSTALL.md)). It is **not** on Flathub or the Snap Store yet —
+those sandboxes make region capture/recording harder without extra permissions.
 
 ## 💡 Notes
 

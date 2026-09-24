@@ -1,103 +1,132 @@
 """QuickSnipp application entry point."""
 
+import argparse
 import sys
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QColor, QGuiApplication, QPalette
 from PyQt6.QtWidgets import QApplication
 
 from .editor import EditorWindow
 
-ACCENT = "#4da3ff"
+# Calm IDE-neutral palette (light, like VS Code / JetBrains)
+BG = "#f3f3f3"
+PANEL = "#ffffff"
+PANEL_ALT = "#ebebeb"
+BORDER = "#d4d4d4"
+TEXT = "#333333"
+TEXT_MUTED = "#6e6e6e"
+ACCENT = "#0e639c"
+ACCENT_SOFT = "#e8f2f8"
+HOVER = "#e8e8e8"
 
 QSS = f"""
 QMainWindow, QDialog {{
-    background: #1b1e23;
-    color: #e6e6e6;
+    background: {BG};
+    color: {TEXT};
 }}
 QWidget {{
     font-size: 13px;
+    font-family: "Segoe UI", "Ubuntu", "Noto Sans", sans-serif;
+}}
+QMenuBar {{
+    background: {PANEL};
+    color: {TEXT};
+    border-bottom: 1px solid {BORDER};
+    padding: 2px 4px;
+}}
+QMenuBar::item {{
+    padding: 4px 10px;
+    border-radius: 3px;
+}}
+QMenuBar::item:selected {{
+    background: {HOVER};
 }}
 QToolBar {{
-    background: #22262c;
+    background: {PANEL};
     border: none;
-    border-bottom: 1px solid #111317;
-    padding: 6px;
-    spacing: 6px;
+    border-bottom: 1px solid {BORDER};
+    padding: 4px;
+    spacing: 4px;
 }}
 QToolButton, QPushButton {{
-    background: #2b3038;
-    color: #e6e6e6;
-    border: 1px solid #3a4048;
-    border-radius: 6px;
-    padding: 6px 12px;
+    background: {PANEL};
+    color: {TEXT};
+    border: 1px solid {BORDER};
+    border-radius: 3px;
+    padding: 5px 10px;
 }}
 QToolButton:hover, QPushButton:hover {{
-    background: #343a44;
-    border-color: {ACCENT};
+    background: {HOVER};
+    border-color: #b8b8b8;
 }}
 QToolButton:pressed, QPushButton:pressed {{
-    background: #262b32;
+    background: {PANEL_ALT};
 }}
 QToolButton:checked {{
-    background: {ACCENT};
-    color: #101318;
+    background: {ACCENT_SOFT};
+    color: {ACCENT};
     border-color: {ACCENT};
-    font-weight: bold;
+    font-weight: 600;
 }}
 QScrollArea {{
-    background: #14161a;
+    background: {PANEL_ALT};
     border: none;
 }}
 QStatusBar {{
-    background: #22262c;
-    color: #9aa4b0;
-    border-top: 1px solid #111317;
+    background: {PANEL};
+    color: {TEXT_MUTED};
+    border-top: 1px solid {BORDER};
 }}
 QMenu {{
-    background: #22262c;
-    color: #e6e6e6;
-    border: 1px solid #3a4048;
+    background: {PANEL};
+    color: {TEXT};
+    border: 1px solid {BORDER};
     padding: 4px;
 }}
 QMenu::item {{
     padding: 6px 24px;
-    border-radius: 4px;
+    border-radius: 3px;
 }}
 QMenu::item:selected {{
-    background: {ACCENT};
-    color: #101318;
+    background: {ACCENT_SOFT};
+    color: {ACCENT};
 }}
 QSpinBox, QLineEdit {{
-    background: #14161a;
-    color: #e6e6e6;
-    border: 1px solid #3a4048;
-    border-radius: 4px;
+    background: {PANEL};
+    color: {TEXT};
+    border: 1px solid {BORDER};
+    border-radius: 3px;
     padding: 4px 8px;
 }}
+QSpinBox:focus, QLineEdit:focus {{
+    border-color: {ACCENT};
+}}
 QToolTip {{
-    background: #22262c;
-    color: #e6e6e6;
-    border: 1px solid #3a4048;
+    background: {PANEL};
+    color: {TEXT};
+    border: 1px solid {BORDER};
+    padding: 4px 8px;
 }}
 """
 
 
-def apply_dark_palette(app: QApplication):
+def apply_theme_palette(app: QApplication):
     pal = app.palette()
-    pal.setColor(QPalette.ColorRole.Window, QColor("#1b1e23"))
-    pal.setColor(QPalette.ColorRole.WindowText, QColor("#e6e6e6"))
-    pal.setColor(QPalette.ColorRole.Base, QColor("#14161a"))
-    pal.setColor(QPalette.ColorRole.Text, QColor("#e6e6e6"))
-    pal.setColor(QPalette.ColorRole.Button, QColor("#2b3038"))
-    pal.setColor(QPalette.ColorRole.ButtonText, QColor("#e6e6e6"))
+    pal.setColor(QPalette.ColorRole.Window, QColor(BG))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
+    pal.setColor(QPalette.ColorRole.Base, QColor(PANEL))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor(PANEL_ALT))
+    pal.setColor(QPalette.ColorRole.Text, QColor(TEXT))
+    pal.setColor(QPalette.ColorRole.Button, QColor(PANEL))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
     pal.setColor(QPalette.ColorRole.Highlight, QColor(ACCENT))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#101318"))
-    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#5a6472"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(TEXT_MUTED))
+    pal.setColor(QPalette.ColorRole.Light, QColor(PANEL))
+    pal.setColor(QPalette.ColorRole.Mid, QColor(BORDER))
+    pal.setColor(QPalette.ColorRole.Dark, QColor("#a0a0a0"))
     app.setPalette(pal)
-
-
-import argparse
-from PyQt6.QtCore import QTimer
 
 
 def main(argv=None) -> int:
@@ -144,7 +173,7 @@ def main(argv=None) -> int:
     app.setDesktopFileName("quicksnipp")
     app.setOrganizationName("QuickSnipp")
     app.setStyle("Fusion")
-    apply_dark_palette(app)
+    apply_theme_palette(app)
     app.setStyleSheet(QSS)
 
     window = EditorWindow()
