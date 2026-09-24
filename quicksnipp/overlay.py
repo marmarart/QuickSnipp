@@ -15,6 +15,9 @@ from PyQt6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPen
 from PyQt6.QtWidgets import QPushButton, QWidget
 
 
+from .theme import current as theme_tokens
+
+
 class SnipSession(QObject):
     accepted = pyqtSignal(QRect)  # QRect in image pixel coordinates
     region_confirmed = pyqtSignal(QRect)  # QRect in virtual logical coords
@@ -203,7 +206,8 @@ class _SnipOverlay(QWidget):
             "QPushButton { background: #2b3038; color: #e6e6e6; "
             "border: 1px solid #3a4048; border-radius: 8px; padding: 6px 16px; "
             "font-size: 14px; }"
-            "QPushButton:hover { background: #343a44; border-color: #0e639c; }"
+            "QPushButton:hover { background: #343a44; border-color: %s; }"
+            % theme_tokens()["accent"]
         )
         self._btn_cancel.clicked.connect(self.session.cancel)
         self._btn_cancel.hide()
@@ -302,7 +306,7 @@ class _SnipOverlay(QWidget):
                 target = visible.translated(-geo.topLeft())
                 # Un-dim the selection by redrawing its image slice.
                 p.drawImage(target, s.image, self._image_rect_for(visible))
-                p.setPen(QPen(QColor("#0e639c"), 2))
+                p.setPen(QPen(QColor(theme_tokens()["accent"]), 2))
                 p.drawRect(target)
                 self._draw_badge(p, target, sel)
 
@@ -352,5 +356,5 @@ class _SnipOverlay(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(20, 22, 26, 230))
         p.drawRoundedRect(box, 6, 6)
-        p.setPen(QColor("#0e639c"))
+        p.setPen(QColor(theme_tokens()["accent"]))
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)

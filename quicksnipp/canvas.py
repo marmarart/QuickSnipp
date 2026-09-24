@@ -8,6 +8,8 @@ from PyQt6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPainterPath,
 from PyQt6.QtWidgets import (QColorDialog, QLineEdit, QMenu, QPushButton,
                              QScrollArea, QToolButton, QWidget, QHBoxLayout)
 
+from .theme import current as theme_tokens
+
 PEN_WIDTHS = (2, 4, 6, 10)
 DEFAULT_COLOR = "#ff4d4d"
 
@@ -61,24 +63,32 @@ class ColorPaletteWidget(QWidget):
         self.custom_btn.setToolTip("Custom color…")
         self.custom_btn.setFixedSize(30, 26)
         self.custom_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.custom_btn.setStyleSheet(
-            "QPushButton { background: #ffffff; color: #333333; border: 1px solid #d4d4d4; "
-            "border-radius: 3px; font-size: 14px; font-weight: bold; } "
-            "QPushButton:hover { background: #e8e8e8; border-color: #0e639c; }"
-        )
         self.custom_btn.clicked.connect(self._pick_custom)
         layout.addWidget(self.custom_btn)
 
+        self.apply_theme(theme_tokens())
+
+    def apply_theme(self, t: dict | None = None):
+        t = t or theme_tokens()
+        self._theme = t
+        self.custom_btn.setStyleSheet(
+            f"QPushButton {{ background: {t['panel']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 3px; "
+            f"font-size: 14px; font-weight: bold; }} "
+            f"QPushButton:hover {{ background: {t['hover']}; border-color: {t['accent']}; }}"
+        )
         self._refresh_styles()
 
     def _refresh_styles(self):
+        t = getattr(self, "_theme", None) or theme_tokens()
         for hex_col, btn in self._buttons:
             is_active = (hex_col == self._current_hex)
-            border = "2px solid #0e639c" if is_active else "1px solid #c0c0c0"
+            border = (f"2px solid {t['accent']}" if is_active
+                      else f"1px solid {t['swatch_ring']}")
             btn.setStyleSheet(
                 f"QPushButton {{ background-color: {hex_col}; border-radius: 3px; border: {border}; "
                 f"min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; }} "
-                f"QPushButton:hover {{ border: 2px solid #0e639c; }}"
+                f"QPushButton:hover {{ border: 2px solid {t['accent']}; }}"
             )
 
     def set_color(self, color: QColor):
@@ -177,6 +187,14 @@ class Canvas(QWidget):
 
         self._refresh_size()
 
+    def apply_theme(self, t: dict | None = None):
+        self._theme = dict(t) if t is not None else theme_tokens()
+        self.update()
+
+    def _accent(self) -> QColor:
+        t = getattr(self, "_theme", None) or theme_tokens()
+        return QColor(t["accent"])
+
     # --- image state ----------------------------------------------------
 
     def has_image(self) -> bool:
@@ -263,10 +281,11 @@ class Canvas(QWidget):
     # --- painting -----------------------------------------------------------
 
     def paintEvent(self, event):
+        t = getattr(self, "_theme", None) or theme_tokens()
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#ebebeb"))
+        p.fillRect(self.rect(), QColor(t["panel_alt"]))
         if self._image is None:
-            p.setPen(QColor("#6e6e6e"))
+            p.setPen(QColor(t["text_muted"]))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
                        "No snip yet — click  New Snip  to capture a region")
             p.end()
@@ -302,16 +321,17 @@ class Canvas(QWidget):
             p.fillRect(QRect(0, r.top(), r.left(), r.height() + 1), shade)
             p.fillRect(QRect(r.right() + 1, r.top(),
                              bounds.width() - r.right() - 1, r.height() + 1), shade)
-            pen = QPen(QColor("#0e639c"), 1.0 / self.zoom_factor, Qt.PenStyle.DashLine)
+            accent = self._accent()
+            pen = QPen(accent, 1.0 / self.zoom_factor, Qt.PenStyle.DashLine)
             p.setPen(pen)
             p.drawRect(r)
-            p.setPen(QColor("#0e639c"))
+            p.setPen(accent)
             p.drawText(r.left(), max(14, r.top() - 6),
                        f"{r.width()} × {r.height()}")
             # resize handles (only when not mid-drag)
             if self._crop_mode is None:
-                p.setPen(QPen(QColor("#0e639c"), 1.0 / self.zoom_factor))
-                p.setBrush(QColor("#ffffff"))
+                p.setPen(QPen(accent, 1.0 / self.zoom_factor))
+                p.setBrush(QColor(t["panel"]))
                 h_size = max(6, int(8 / self.zoom_factor))
                 h_half = h_size // 2
                 for c in self._handle_points(r).values():
@@ -351,7 +371,7 @@ class Canvas(QWidget):
             return
         if tool == "blur":
             r = QRect(start, end).normalized()
-            p.setPen(QPen(QColor("#0e639c"), 1, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor(theme_tokens()["accent"]), 1, Qt.PenStyle.DashLine))
             p.drawRect(r)
             p.fillRect(r, QColor(0, 0, 0, 80))
             return
@@ -707,9 +727,10 @@ class Canvas(QWidget):
     def _place_text(self, pos: QPoint):
         self._commit_text()
         editor = QLineEdit(self)
+        t = getattr(self, "_theme", None) or theme_tokens()
         editor.setStyleSheet(
-            f"background: #ffffff; color: {self.color.name()}; "
-            f"border: 1px dashed #0e639c; border-radius: 3px; padding: 2px 4px;"
+            f"background: {t['panel']}; color: {self.color.name()}; "
+            f"border: 1px dashed {t['accent']}; border-radius: 3px; padding: 2px 4px;"
         )
         font = editor.font()
         font_pixel = max(14, int((16 + self.pen_width * 2) * self.zoom_factor))

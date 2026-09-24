@@ -18,6 +18,8 @@ from quicksnipp.main import main
 from quicksnipp.overlay import SnipSession
 from quicksnipp.record import even_rect, RecordError
 from quicksnipp.session_env import desktop_id, is_gnome, on_wayland, virtual_desktop
+from quicksnipp.theme import system_prefers_dark, tokens_for_system
+from quicksnipp.icons import icon_for
 
 
 class TestQuickSnipp(unittest.TestCase):
@@ -170,6 +172,32 @@ class TestQuickSnipp(unittest.TestCase):
         self.assertIsInstance(on_wayland(), bool)
         # Offscreen Qt may or may not expose screens; just ensure no crash.
         _ = virtual_desktop()
+
+    def test_system_theme_tokens(self):
+        self.assertIsInstance(system_prefers_dark(), bool)
+        tokens = tokens_for_system()
+        self.assertIn("bg", tokens)
+        self.assertIn("accent", tokens)
+        win = EditorWindow()
+        win.apply_chrome_theme()
+        self.assertEqual(win.canvas._theme["bg"], tokens["bg"])
+
+    def test_toolbar_icons(self):
+        icon = icon_for("pen", "#333333", prefer_theme=False)
+        self.assertFalse(icon.isNull())
+        win = EditorWindow()
+        win.apply_chrome_theme()
+        self.assertFalse(win.tool_buttons["eraser"].icon().isNull())
+        self.assertFalse(win._btn_undo.icon().isNull())
+        # Undo/Redo are placed immediately after Video in the toolbar.
+        host = win._toolbar_host
+        layout = host.layout()
+        widgets = [layout.itemAt(i).widget() for i in range(layout.count())
+                   if layout.itemAt(i).widget() is not None]
+        self.assertEqual(widgets[0], win._btn_snip)
+        self.assertEqual(widgets[1], win._btn_record)
+        self.assertEqual(widgets[2], win._btn_undo)
+        self.assertEqual(widgets[3], win._btn_redo)
 
     def test_snip_mode_accepts_on_release(self):
         img = QImage(800, 600, QImage.Format.Format_ARGB32_Premultiplied)

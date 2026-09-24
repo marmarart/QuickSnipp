@@ -13,8 +13,10 @@ from PyQt6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,
 from .capture import CaptureError, capture_full_desktop
 from .canvas import (Canvas, ColorPaletteWidget, HorizontalScrollArea,
                      PRESET_COLORS, _snap_point)
+from .icons import icon_for
 from .overlay import SnipSession
 from .record import RecordError, RecordingBar, start_region_recording
+from .theme import current as theme_tokens
 
 # Re-export for tests and scripts that import from quicksnipp.editor
 __all__ = [
@@ -42,37 +44,10 @@ class EditorWindow(QMainWindow):
         top_bar = self._build_top_bar()
 
         # Bottom Action Bar: Copy/Save on Left, Status in Center, Zoom on Right
-        bottom_bar = QWidget()
-        bottom_bar.setFixedHeight(42)
-        bottom_bar.setStyleSheet("""
-            QWidget#bottom_bar {
-                background: #ffffff;
-                border-top: 1px solid #d4d4d4;
-            }
-            QPushButton {
-                background: #ffffff;
-                color: #333333;
-                border: 1px solid #d4d4d4;
-                border-radius: 3px;
-                padding: 4px 12px;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background: #e8e8e8;
-                border-color: #b8b8b8;
-            }
-            QPushButton#copy_btn {
-                background: #0e639c;
-                color: #ffffff;
-                border: 1px solid #0e639c;
-                font-weight: 600;
-            }
-            QPushButton#copy_btn:hover {
-                background: #1177bb;
-            }
-        """)
-        bottom_bar.setObjectName("bottom_bar")
-        self._build_bottom_bar(bottom_bar)
+        self._bottom_bar = QWidget()
+        self._bottom_bar.setObjectName("bottom_bar")
+        self._bottom_bar.setFixedHeight(42)
+        self._build_bottom_bar(self._bottom_bar)
 
         main_container = QWidget()
         main_layout = QVBoxLayout(main_container)
@@ -80,7 +55,7 @@ class EditorWindow(QMainWindow):
         main_layout.setSpacing(0)
         main_layout.addWidget(top_bar)
         main_layout.addWidget(self.scroll, stretch=1)
-        main_layout.addWidget(bottom_bar)
+        main_layout.addWidget(self._bottom_bar)
         self.setCentralWidget(main_container)
 
         self._build_menu_bar()
@@ -90,6 +65,170 @@ class EditorWindow(QMainWindow):
         self._rec_bar: RecordingBar | None = None
         self._wire_canvas()
         self._set_status_text("Ctrl+N new snip · Ctrl+Shift+R video · Ctrl+V paste · Ctrl+Z undo · Ctrl+C copy · Ctrl+S save · Esc discard")
+        self.apply_chrome_theme()
+
+    def apply_chrome_theme(self):
+        """Refresh toolbar/chrome colors to match the active (system) theme."""
+        t = theme_tokens()
+        self.canvas.apply_theme(t)
+        if hasattr(self, "color_palette"):
+            self.color_palette.apply_theme(t)
+
+        if hasattr(self, "top_scroll"):
+            self.top_scroll.setStyleSheet(f"""
+                QScrollArea {{
+                    background: {t['panel']};
+                    border-bottom: 1px solid {t['border']};
+                }}
+                QScrollBar:horizontal {{
+                    height: 6px;
+                    background: {t['bg']};
+                }}
+                QScrollBar::handle:horizontal {{
+                    background: {t['scroll']};
+                    border-radius: 3px;
+                    min-width: 24px;
+                }}
+                QScrollBar::handle:horizontal:hover {{
+                    background: {t['accent']};
+                }}
+                QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+                    width: 0px;
+                }}
+            """)
+
+        if hasattr(self, "_toolbar_host"):
+            self._toolbar_host.setStyleSheet(f"""
+                QToolButton, QPushButton {{
+                    background: {t['panel']};
+                    color: {t['text']};
+                    border: 1px solid {t['border']};
+                    border-radius: 3px;
+                    padding: 4px 10px;
+                    font-size: 12px;
+                }}
+                QToolButton:hover, QPushButton:hover {{
+                    background: {t['hover']};
+                    border-color: {t['border_strong']};
+                }}
+                QToolButton:checked {{
+                    background: {t['accent_soft']};
+                    color: {t['accent']};
+                    border-color: {t['accent']};
+                    font-weight: 600;
+                }}
+                QToolButton#snip_btn {{
+                    background: {t['accent']};
+                    color: {t['accent_on']};
+                    border: 1px solid {t['accent']};
+                    font-weight: 600;
+                    padding: 4px 12px;
+                }}
+                QToolButton#snip_btn:hover {{
+                    background: {t['accent_hover']};
+                }}
+                QToolButton#record_btn {{
+                    background: {t['panel']};
+                    color: {t['record']};
+                    border: 1px solid {t['border']};
+                    font-weight: 600;
+                    padding: 4px 12px;
+                }}
+                QToolButton#record_btn:hover {{
+                    background: {t['record_soft']};
+                    border-color: {t['record']};
+                }}
+            """)
+
+        for sep in getattr(self, "_separators", []):
+            sep.setStyleSheet(f"color: {t['border']};")
+
+        if hasattr(self, "_bottom_bar"):
+            self._bottom_bar.setStyleSheet(f"""
+                QWidget#bottom_bar {{
+                    background: {t['panel']};
+                    border-top: 1px solid {t['border']};
+                }}
+                QPushButton {{
+                    background: {t['panel']};
+                    color: {t['text']};
+                    border: 1px solid {t['border']};
+                    border-radius: 3px;
+                    padding: 4px 12px;
+                    font-size: 12px;
+                }}
+                QPushButton:hover {{
+                    background: {t['hover']};
+                    border-color: {t['border_strong']};
+                }}
+                QPushButton#copy_btn {{
+                    background: {t['accent']};
+                    color: {t['accent_on']};
+                    border: 1px solid {t['accent']};
+                    font-weight: 600;
+                }}
+                QPushButton#copy_btn:hover {{
+                    background: {t['accent_hover']};
+                }}
+            """)
+
+        if hasattr(self, "_status_label"):
+            self._status_label.setStyleSheet(
+                f"color: {t['text_muted']}; font-size: 12px;")
+        if hasattr(self, "_zoom_label"):
+            self._zoom_label.setStyleSheet(
+                f"color: {t['text_muted']}; font-size: 12px; padding: 0 6px;")
+        if hasattr(self, "_width_spin"):
+            self._width_spin.setStyleSheet(f"""
+                QSpinBox {{
+                    background: {t['panel']};
+                    color: {t['text']};
+                    border: 1px solid {t['border']};
+                    border-radius: 3px;
+                    padding: 2px 6px;
+                    font-size: 12px;
+                }}
+                QSpinBox:hover, QSpinBox:focus {{
+                    border-color: {t['accent']};
+                }}
+            """)
+        self._apply_toolbar_icons()
+        self.update()
+
+    def _icon_color(self):
+        return theme_tokens()["text"]
+
+    def _apply_toolbar_icons(self):
+        """Simple Lucide-style line icons (one consistent set)."""
+        from PyQt6.QtCore import QSize
+
+        color = self._icon_color()
+        icon_size = QSize(18, 18)
+        mapping = [
+            ("_btn_snip", "snip"),
+            ("_btn_record", "video"),
+            ("_btn_undo", "undo"),
+            ("_btn_redo", "redo"),
+            ("btn_copy", "copy"),
+            ("btn_save", "save"),
+            ("btn_paste", "paste"),
+            ("btn_discard", "discard"),
+            ("_btn_zoom_out", "zoom_out"),
+            ("_btn_zoom_in", "zoom_in"),
+            ("_btn_zoom_fit", "zoom_fit"),
+            ("_btn_zoom_100", "zoom_100"),
+        ]
+        for attr, key in mapping:
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setIcon(icon_for(key, color, size=18))
+                btn.setIconSize(icon_size)
+        for key, btn in getattr(self, "tool_buttons", {}).items():
+            btn.setIcon(icon_for(key, color, size=18))
+            btn.setIconSize(icon_size)
+            if key in getattr(self, "tool_actions", {}):
+                self.tool_actions[key].setIcon(icon_for(key, color, size=18))
+
 
     # --- UI construction ------------------------------------------------------
 
@@ -147,99 +286,70 @@ class EditorWindow(QMainWindow):
         self.top_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.top_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.top_scroll.setWidgetResizable(True)
-        self.top_scroll.setStyleSheet("""
-            QScrollArea {
-                background: #ffffff;
-                border-bottom: 1px solid #d4d4d4;
-            }
-            QScrollBar:horizontal {
-                height: 6px;
-                background: #f3f3f3;
-            }
-            QScrollBar::handle:horizontal {
-                background: #c0c0c0;
-                border-radius: 3px;
-                min-width: 24px;
-            }
-            QScrollBar::handle:horizontal:hover {
-                background: #0e639c;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-                width: 0px;
-            }
-        """)
 
-        container = QWidget()
-        container.setStyleSheet("""
-            QToolButton, QPushButton {
-                background: #ffffff;
-                color: #333333;
-                border: 1px solid #d4d4d4;
-                border-radius: 3px;
-                padding: 4px 10px;
-                font-size: 12px;
-            }
-            QToolButton:hover, QPushButton:hover {
-                background: #e8e8e8;
-                border-color: #b8b8b8;
-            }
-            QToolButton:checked {
-                background: #e8f2f8;
-                color: #0e639c;
-                border-color: #0e639c;
-                font-weight: 600;
-            }
-            QToolButton#snip_btn {
-                background: #0e639c;
-                color: #ffffff;
-                border: 1px solid #0e639c;
-                font-weight: 600;
-                padding: 4px 12px;
-            }
-            QToolButton#snip_btn:hover {
-                background: #1177bb;
-            }
-            QToolButton#record_btn {
-                background: #ffffff;
-                color: #a1260d;
-                border: 1px solid #d4d4d4;
-                font-weight: 600;
-                padding: 4px 12px;
-            }
-            QToolButton#record_btn:hover {
-                background: #fde7e9;
-                border-color: #a1260d;
-            }
-        """)
-        c_layout = QHBoxLayout(container)
+        self._toolbar_host = QWidget()
+        c_layout = QHBoxLayout(self._toolbar_host)
         c_layout.setContentsMargins(8, 6, 8, 6)
         c_layout.setSpacing(4)
+        self._separators: list[QFrame] = []
 
-        btn_snip = QToolButton()
-        btn_snip.setObjectName("snip_btn")
-        btn_snip.setText("New Snip")
-        btn_snip.setShortcut(QKeySequence("Ctrl+N"))
-        btn_snip.setFixedHeight(30)
-        btn_snip.clicked.connect(self.start_snip)
-        c_layout.addWidget(btn_snip)
+        self._btn_snip = QToolButton()
+        self._btn_snip.setObjectName("snip_btn")
+        self._btn_snip.setText("New Snip")
+        self._btn_snip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._btn_snip.setShortcut(QKeySequence("Ctrl+N"))
+        self._btn_snip.setFixedHeight(30)
+        self._btn_snip.clicked.connect(self.start_snip)
+        c_layout.addWidget(self._btn_snip)
 
-        btn_record = QToolButton()
-        btn_record.setObjectName("record_btn")
-        btn_record.setText("Video")
-        btn_record.setToolTip("Capture video of a screen region (Ctrl+Shift+R)")
-        btn_record.setShortcut(QKeySequence("Ctrl+Shift+R"))
-        btn_record.setFixedHeight(30)
-        btn_record.clicked.connect(self.start_record)
-        c_layout.addWidget(btn_record)
+        self._btn_record = QToolButton()
+        self._btn_record.setObjectName("record_btn")
+        self._btn_record.setText("Video")
+        self._btn_record.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._btn_record.setToolTip("Capture video of a screen region (Ctrl+Shift+R)")
+        self._btn_record.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        self._btn_record.setFixedHeight(30)
+        self._btn_record.clicked.connect(self.start_record)
+        c_layout.addWidget(self._btn_record)
+
+        # Undo / Redo sit next to capture actions (easy to find after Video).
+        self._btn_undo = QToolButton()
+        self._btn_undo.setText("Undo")
+        self._btn_undo.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._btn_undo.setToolTip("Undo (Ctrl+Z)")
+        self._btn_undo.setFixedHeight(30)
+        self._btn_undo.clicked.connect(self.canvas.undo)
+        c_layout.addWidget(self._btn_undo)
+
+        self._btn_redo = QToolButton()
+        self._btn_redo.setText("Redo")
+        self._btn_redo.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._btn_redo.setToolTip("Redo (Ctrl+Shift+Z)")
+        self._btn_redo.setFixedHeight(30)
+        self._btn_redo.clicked.connect(self.canvas.redo)
+        c_layout.addWidget(self._btn_redo)
 
         sep1 = QFrame()
         sep1.setFrameShape(QFrame.Shape.VLine)
-        sep1.setStyleSheet("color: #d4d4d4;")
+        self._separators.append(sep1)
         c_layout.addWidget(sep1)
 
         self.tool_actions = {}
         self.tool_buttons = {}
 
+        tool_tips = {
+            "pen": "Pen",
+            "highlighter": "Highlighter",
+            "eraser": "Eraser (annotations only)",
+            "arrow": "Arrow",
+            "line": "Line",
+            "rect": "Rectangle",
+            "ellipse": "Circle",
+            "step": "Step badge",
+            "text": "Text",
+            "blur": "Blur / pixelate",
+            "crop": "Crop",
+        }
         for key, label in (("pen", "Pen"), ("highlighter", "Highlight"),
                            ("eraser", "Eraser"),
                            ("arrow", "Arrow"), ("line", "Line"),
@@ -248,6 +358,8 @@ class EditorWindow(QMainWindow):
                            ("blur", "Blur"), ("crop", "Crop")):
             btn = QToolButton()
             btn.setText(label)
+            btn.setToolTip(tool_tips.get(key, label))
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             btn.setCheckable(True)
             btn.setFixedHeight(30)
             btn.clicked.connect(lambda checked=False, k=key: self._set_tool(k))
@@ -264,7 +376,7 @@ class EditorWindow(QMainWindow):
 
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.Shape.VLine)
-        sep2.setStyleSheet("color: #d4d4d4;")
+        self._separators.append(sep2)
         c_layout.addWidget(sep2)
 
         self.color_palette = ColorPaletteWidget(self.canvas.color)
@@ -273,26 +385,9 @@ class EditorWindow(QMainWindow):
 
         c_layout.addWidget(self._make_width_spin())
 
-        sep3 = QFrame()
-        sep3.setFrameShape(QFrame.Shape.VLine)
-        sep3.setStyleSheet("color: #d4d4d4;")
-        c_layout.addWidget(sep3)
-
-        btn_undo = QPushButton("Undo")
-        btn_undo.setToolTip("Undo (Ctrl+Z)")
-        btn_undo.setFixedHeight(30)
-        btn_undo.clicked.connect(self.canvas.undo)
-        c_layout.addWidget(btn_undo)
-
-        btn_redo = QPushButton("Redo")
-        btn_redo.setToolTip("Redo (Ctrl+Shift+Z)")
-        btn_redo.setFixedHeight(30)
-        btn_redo.clicked.connect(self.canvas.redo)
-        c_layout.addWidget(btn_redo)
-
         c_layout.addStretch(1)
 
-        self.top_scroll.setWidget(container)
+        self.top_scroll.setWidget(self._toolbar_host)
         return self.top_scroll
 
     def _build_bottom_bar(self, bottom_bar: QWidget):
@@ -300,7 +395,6 @@ class EditorWindow(QMainWindow):
         b_layout.setContentsMargins(12, 6, 12, 6)
         b_layout.setSpacing(8)
 
-        # Bottom Left: Primary Action Buttons
         self.btn_copy = QPushButton("Copy")
         self.btn_copy.setObjectName("copy_btn")
         self.btn_copy.setToolTip("Copy to clipboard (Ctrl+C)")
@@ -328,63 +422,45 @@ class EditorWindow(QMainWindow):
 
         b_layout.addSpacing(12)
 
-        # Center: Status & Helpful Hints
         self._status_label = QLabel("Ctrl+N new snip · Draw, then copy or save")
-        self._status_label.setStyleSheet("color: #6e6e6e; font-size: 12px;")
         b_layout.addWidget(self._status_label, stretch=1)
 
-        # Bottom Right: Zoom Controls
-        btn_zoom_out = QPushButton("−")
-        btn_zoom_out.setToolTip("Zoom Out (Ctrl+-)")
-        btn_zoom_out.setFixedSize(28, 28)
-        btn_zoom_out.setStyleSheet("font-size: 14px; padding: 0;")
-        btn_zoom_out.clicked.connect(self._zoom_out)
-        b_layout.addWidget(btn_zoom_out)
+        self._btn_zoom_out = QPushButton()
+        self._btn_zoom_out.setToolTip("Zoom Out (Ctrl+-)")
+        self._btn_zoom_out.setFixedSize(28, 28)
+        self._btn_zoom_out.clicked.connect(self._zoom_out)
+        b_layout.addWidget(self._btn_zoom_out)
 
         self._zoom_label = QLabel("100%")
-        self._zoom_label.setStyleSheet("color: #6e6e6e; font-size: 12px; padding: 0 6px;")
         b_layout.addWidget(self._zoom_label)
 
-        btn_zoom_in = QPushButton("+")
-        btn_zoom_in.setToolTip("Zoom In (Ctrl++)")
-        btn_zoom_in.setFixedSize(28, 28)
-        btn_zoom_in.setStyleSheet("font-size: 14px; padding: 0;")
-        btn_zoom_in.clicked.connect(self._zoom_in)
-        b_layout.addWidget(btn_zoom_in)
+        self._btn_zoom_in = QPushButton()
+        self._btn_zoom_in.setToolTip("Zoom In (Ctrl++)")
+        self._btn_zoom_in.setFixedSize(28, 28)
+        self._btn_zoom_in.clicked.connect(self._zoom_in)
+        b_layout.addWidget(self._btn_zoom_in)
 
-        btn_zoom_fit = QPushButton("Fit")
-        btn_zoom_fit.setToolTip("Fit to Window (Ctrl+0)")
-        btn_zoom_fit.setFixedHeight(28)
-        btn_zoom_fit.clicked.connect(self._zoom_fit)
-        b_layout.addWidget(btn_zoom_fit)
+        self._btn_zoom_fit = QPushButton("Fit")
+        self._btn_zoom_fit.setToolTip("Fit to Window (Ctrl+0)")
+        self._btn_zoom_fit.setFixedHeight(28)
+        self._btn_zoom_fit.clicked.connect(self._zoom_fit)
+        b_layout.addWidget(self._btn_zoom_fit)
 
-        btn_zoom_100 = QPushButton("1:1")
-        btn_zoom_100.setToolTip("Actual Size 100% (Ctrl+1)")
-        btn_zoom_100.setFixedHeight(28)
-        btn_zoom_100.clicked.connect(self._zoom_100)
-        b_layout.addWidget(btn_zoom_100)
+        self._btn_zoom_100 = QPushButton("1:1")
+        self._btn_zoom_100.setToolTip("Actual Size 100% (Ctrl+1)")
+        self._btn_zoom_100.setFixedHeight(28)
+        self._btn_zoom_100.clicked.connect(self._zoom_100)
+        b_layout.addWidget(self._btn_zoom_100)
 
     def _make_width_spin(self) -> QSpinBox:
-        spin = QSpinBox()
-        spin.setRange(1, 20)
-        spin.setValue(4)
-        spin.setPrefix("Width ")
-        spin.setFixedHeight(30)
-        spin.setStyleSheet("""
-            QSpinBox {
-                background: #ffffff;
-                color: #333333;
-                border: 1px solid #d4d4d4;
-                border-radius: 3px;
-                padding: 2px 6px;
-                font-size: 12px;
-            }
-            QSpinBox:hover, QSpinBox:focus {
-                border-color: #0e639c;
-            }
-        """)
-        spin.valueChanged.connect(lambda v: setattr(self.canvas, "pen_width", v))
-        return spin
+        self._width_spin = QSpinBox()
+        self._width_spin.setRange(1, 20)
+        self._width_spin.setValue(4)
+        self._width_spin.setPrefix("Width ")
+        self._width_spin.setFixedHeight(30)
+        self._width_spin.valueChanged.connect(
+            lambda v: setattr(self.canvas, "pen_width", v))
+        return self._width_spin
 
     def _wire_canvas(self):
         self.canvas.copy_requested.connect(self.copy_to_clipboard)
