@@ -10,12 +10,14 @@ from PyQt6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,
                              QScrollArea, QSpinBox, QToolButton, QVBoxLayout,
                              QWidget)
 
-from .capture import CaptureError, capture_full_desktop
+from .capture import CaptureCancelled, CaptureError, capture_full_desktop
 from .canvas import (Canvas, ColorPaletteWidget, HorizontalScrollArea,
                      PRESET_COLORS, _snap_point)
 from .icons import icon_for
 from .overlay import SnipSession
-from .record import RecordError, RecordingBar, start_region_recording
+from .record import (RecordCancelled, RecordError, RecordingBar,
+                     start_region_recording)
+from .session_env import user_dir
 from .theme import current as theme_tokens
 
 # Re-export for tests and scripts that import from quicksnipp.editor
@@ -238,7 +240,8 @@ class EditorWindow(QMainWindow):
         def _add_action(menu, text, slot, shortcut=None):
             act = QAction(text, self)
             if shortcut:
-                act.setShortcut(QKeySequence(shortcut))
+                keys = shortcut if isinstance(shortcut, (list, tuple)) else [shortcut]
+                act.setShortcuts([QKeySequence(k) for k in keys])
             act.triggered.connect(slot)
             menu.addAction(act)
             return act
@@ -257,7 +260,8 @@ class EditorWindow(QMainWindow):
         # Edit Menu
         menu_edit = mb.addMenu("&Edit")
         _add_action(menu_edit, "Undo", self.canvas.undo, "Ctrl+Z")
-        _add_action(menu_edit, "Redo", self.canvas.redo, "Ctrl+Shift+Z")
+        self._act_redo = _add_action(menu_edit, "Redo", self.canvas.redo,
+                                     ["Ctrl+Shift+Z", "Ctrl+Y"])
         menu_edit.addSeparator()
         _add_action(menu_edit, "Copy", self.copy_to_clipboard, "Ctrl+C")
 
@@ -324,7 +328,7 @@ class EditorWindow(QMainWindow):
         self._btn_redo = QToolButton()
         self._btn_redo.setText("Redo")
         self._btn_redo.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self._btn_redo.setToolTip("Redo (Ctrl+Shift+Z)")
+        self._btn_redo.setToolTip("Redo (Ctrl+Shift+Z or Ctrl+Y)")
         self._btn_redo.setFixedHeight(30)
         self._btn_redo.clicked.connect(self.canvas.redo)
         c_layout.addWidget(self._btn_redo)
@@ -583,6 +587,12 @@ class EditorWindow(QMainWindow):
                            output_path: str | None = None):
         try:
             image = capture_full_desktop()
+        except CaptureCancelled:
+            if copy_to_clipboard or output_path:
+                QApplication.quit()
+            else:
+                self._restore_window()
+            return
         except CaptureError as exc:
             QMessageBox.critical(None, "QuickSnipp", str(exc))
             QApplication.quit()
@@ -601,6 +611,9 @@ class EditorWindow(QMainWindow):
     def _do_capture(self):
         try:
             image = capture_full_desktop()
+        except CaptureCancelled:
+            self._on_snip_canceled()
+            return
         except CaptureError as exc:
             self.show()
             self.raise_()
@@ -645,6 +658,9 @@ class EditorWindow(QMainWindow):
     def _do_record_select(self):
         try:
             image = capture_full_desktop()
+        except CaptureCancelled:
+            self._on_snip_canceled()
+            return
         except CaptureError as exc:
             self.show()
             self.raise_()
@@ -666,6 +682,10 @@ class EditorWindow(QMainWindow):
         try:
             self._rec_session = start_region_recording(
                 virt_rect, getattr(self, "_record_output_path", None))
+        except RecordCancelled:
+            self._rec_session = None
+            self._on_snip_canceled()
+            return
         except RecordError as exc:
             self._rec_session = None
             self.show()
@@ -767,8 +787,11 @@ class EditorWindow(QMainWindow):
         img = self.canvas.image()
         if img is None:
             return
-        pictures = os.path.expanduser("~/Pictures")
-        os.makedirs(pictures, exist_ok=True)
+        pictures = user_dir("PICTURES")
+        try:
+            os.makedirs(pictures, exist_ok=True)
+        except OSError:
+            pictures = os.path.expanduser("~")
         default = os.path.join(
             pictures, time.strftime("snipp-%Y%m%d-%H%M%S.png"))
         path, _ = QFileDialog.getSaveFileName(

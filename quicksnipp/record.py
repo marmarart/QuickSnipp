@@ -1,4 +1,8 @@
-"""Region video recording backends (GNOME / wf-recorder / ffmpeg x11grab)."""
+"""Region video recording backends.
+
+GNOME (Mutter ScreenCast + GStreamer), the ScreenCast portal (strict snap,
+Flatpak, KDE), wf-recorder (wlroots), and ffmpeg / GStreamer on X11.
+"""
 
 from __future__ import annotations
 
@@ -9,16 +13,24 @@ import subprocess
 import time
 
 from PyQt6.QtCore import QPoint, QRect, Qt, QTimer, pyqtSignal
-from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusVariant
+from PyQt6.QtDBus import QDBus, QDBusConnection, QDBusMessage
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-from .mutter import MutterError, dbus_call, start_area_stream, stop_session
-from .session_env import is_gnome, on_wayland
+from .mutter import (MUTTER_CURSOR_EMBEDDED, PORTAL_CURSOR_EMBEDDED,
+                     MutterError, PortalCancelled, PortalError,
+                     PortalScreenCast, PortalUnavailable, crop_in_stream,
+                     dbus_call, pick_stream, start_area_stream)
+from .session_env import (cache_dir, in_sandbox, is_gnome, on_wayland,
+                          prefer_grim, user_dir)
 
 
 class RecordError(RuntimeError):
     pass
+
+
+class RecordCancelled(RecordError):
+    """The user closed the desktop's screen-sharing dialog."""
 
 
 class RecordingSession:
@@ -38,14 +50,7 @@ def even_rect(rect: QRect) -> QRect:
 
 
 def _videos_dir() -> str:
-    try:
-        out = subprocess.check_output(
-            ["xdg-user-dir", "VIDEOS"], text=True, timeout=2).strip()
-        if out:
-            return out
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return os.path.expanduser("~/Videos")
+    return user_dir("VIDEOS")
 
 
 def _default_path(ext: str, output_path: str | None = None) -> str:
@@ -65,6 +70,43 @@ def _default_path(ext: str, output_path: str | None = None) -> str:
     return path
 
 
+def _log_path(label: str) -> str:
+    folder = cache_dir()
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        folder = "/tmp"
+    safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in label)
+    return os.path.join(folder, f"record-{safe}.log")
+
+
+def _spawn(cmd: list[str], label: str, pass_fds=()) -> tuple[subprocess.Popen, str]:
+    """Start an encoder with stderr going to a log file.
+
+    A pipe that nobody reads fills up after ~64 KB of warnings and then
+    blocks the encoder mid-recording; a file never does.
+    """
+    log = _log_path(label)
+    with open(log, "wb") as err:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err,
+                                pass_fds=tuple(pass_fds))
+    return proc, log
+
+
+def _startup_error(proc: subprocess.Popen, log: str, wait: float) -> str | None:
+    """None if the encoder is still running after ``wait`` s, else why not."""
+    try:
+        proc.wait(timeout=wait)
+    except subprocess.TimeoutExpired:
+        return None
+    try:
+        with open(log, "rb") as fh:
+            detail = fh.read()[-2000:].decode("utf-8", "replace").strip()
+    except OSError:
+        detail = ""
+    return detail or f"exit {proc.returncode}"
+
+
 def _stop_process(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
@@ -81,20 +123,30 @@ def _stop_process(proc: subprocess.Popen) -> None:
 
 
 class _ProcessRecordingSession(RecordingSession):
-    def __init__(self, proc: subprocess.Popen, path: str, mutter_session: str | None = None):
+    def __init__(self, proc: subprocess.Popen, path: str, cleanup=None):
         self._proc = proc
         self._path = path
-        self._mutter_session = mutter_session
+        self._cleanup = cleanup
         self._stopped = False
 
     def stop(self) -> str:
         if self._stopped:
             return self._path
         self._stopped = True
-        _stop_process(self._proc)
-        if self._mutter_session:
-            stop_session(self._mutter_session)
+        try:
+            _stop_process(self._proc)
+        finally:
+            if self._cleanup is not None:
+                self._cleanup()
         return self._path
+
+
+def _vp8_webm_tail(path: str) -> list[str]:
+    return ["!", "videoconvert",
+            "!", "queue",
+            "!", "vp8enc", "deadline=1", "cpu-used=16", "max-quantizer=17",
+            "!", "webmmux",
+            "!", "filesink", f"location={path}"]
 
 
 def _start_mutter_gst(rect: QRect, output_path: str | None,
@@ -105,7 +157,8 @@ def _start_mutter_gst(rect: QRect, output_path: str | None,
         return None
 
     try:
-        stream = start_area_stream(rect)
+        stream = start_area_stream(
+            rect, cursor_mode=MUTTER_CURSOR_EMBEDDED, is_recording=True)
     except MutterError as exc:
         msg = str(exc)
         if "mutter not available" in msg:
@@ -119,27 +172,97 @@ def _start_mutter_gst(rect: QRect, output_path: str | None,
         "gst-launch-1.0", "-e", "-q",
         "pipewiresrc", f"path={stream.node}",
         "do-timestamp=true", "keepalive-time=1000", "resend-last=true",
-        "!", "videoconvert",
-        "!", "queue",
-        "!", "vp8enc", "deadline=1", "cpu-used=16", "max-quantizer=17",
-        "!", "webmmux",
-        "!", "filesink", f"location={path}",
+        *_vp8_webm_tail(path),
     ]
     try:
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc, log = _spawn(cmd, "mutter-gst")
     except OSError as exc:
         stream.stop()
         errors.append(f"mutter-gst: {exc}")
         return None
-    try:
-        _, err = proc.communicate(timeout=0.5)
-    except subprocess.TimeoutExpired:
-        return _ProcessRecordingSession(
-            proc, path, mutter_session=stream.session_path)
+    err = _startup_error(proc, log, 0.5)
+    if err is None:
+        return _ProcessRecordingSession(proc, path, cleanup=stream.stop)
     stream.stop()
-    detail = (err or b"").decode("utf-8", "replace").strip() or f"exit {proc.returncode}"
-    errors.append(f"mutter-gst encoder: {detail}")
+    errors.append(f"mutter-gst encoder: {err}")
+    return None
+
+
+def _screen_dpr(logical_rect: QRect) -> float:
+    app = QGuiApplication.instance()
+    if app is None:
+        return 1.0
+    screen = QGuiApplication.screenAt(logical_rect.center())
+    if screen is None:
+        screens = app.screens()
+        screen = screens[0] if screens else None
+    return float(screen.devicePixelRatio()) if screen is not None else 1.0
+
+
+def _start_portal_gst(rect: QRect, output_path: str | None,
+                      errors: list[str]) -> RecordingSession | None:
+    """ScreenCast portal (monitor stream) cropped to the region.
+
+    Sandbox-safe: used by the strict snap and on desktops without Mutter.
+    The region must lie on one monitor; it is clipped to the monitor that
+    holds its centre.
+    """
+    if shutil.which("gst-launch-1.0") is None:
+        errors.append("portal: gst-launch-1.0 not found")
+        return None
+    try:
+        cast = PortalScreenCast.start(cursor_mode=PORTAL_CURSOR_EMBEDDED)
+    except PortalUnavailable:
+        return None
+    except PortalCancelled as exc:
+        raise RecordCancelled("Screen sharing was cancelled") from exc
+    except PortalError as exc:
+        errors.append(f"portal: {exc}")
+        return None
+
+    stream = pick_stream(cast.streams, rect)
+    if stream is None:
+        cast.close()
+        errors.append("portal: the shared screen does not contain the selected "
+                      "area (share the monitor with the area, or all monitors)")
+        return None
+    stream_rect = stream.rect() or QRect(rect)
+    try:
+        (frame_w, frame_h, left, top, right, bottom,
+         out_w, out_h) = crop_in_stream(stream_rect, rect, _screen_dpr(stream_rect))
+        fd = cast.open_pipewire_remote()
+    except PortalError as exc:
+        cast.close()
+        errors.append(f"portal: {exc}")
+        return None
+
+    path = _default_path("webm", output_path)
+    os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+    cmd = [
+        "gst-launch-1.0", "-e", "-q",
+        "pipewiresrc", f"fd={fd}", f"path={stream.node}",
+        "do-timestamp=true", "keepalive-time=1000", "resend-last=true",
+        "!", "videoconvert",
+        # Scale to the expected pixel size first so the crop is exact.
+        "!", "videoscale", "add-borders=false",
+        "!", f"video/x-raw,width={frame_w},height={frame_h},pixel-aspect-ratio=1/1",
+        "!", "videocrop", f"left={left}", f"top={top}",
+        f"right={right}", f"bottom={bottom}",
+        *_vp8_webm_tail(path),
+    ]
+    try:
+        proc, log = _spawn(cmd, "portal-gst", pass_fds=(fd,))
+    except OSError as exc:
+        os.close(fd)
+        cast.close()
+        errors.append(f"portal: {exc}")
+        return None
+    os.close(fd)  # the encoder holds its own copy
+    err = _startup_error(proc, log, 0.8)
+    if err is None:
+        return _ProcessRecordingSession(proc, path, cleanup=cast.close)
+    cast.close()
+    errors.append(f"portal encoder: {err}")
     return None
 
 
@@ -161,10 +284,11 @@ def _start_gnome_shell(rect: QRect, output_path: str | None,
         "org.gnome.Shell.Screencast",
         "ScreencastArea",
     )
+    # Plain values: PyQt6 wraps dict values in a variant itself.
     options = {
-        "framerate": QDBusVariant(30),
-        "draw-cursor": QDBusVariant(True),
-        "pipeline": QDBusVariant(
+        "framerate": 30,
+        "draw-cursor": True,
+        "pipeline": (
             "videoconvert chroma-mode=none dither=none ! "
             "queue ! vp8enc cpu-used=16 max-quantizer=17 deadline=1 ! webmmux"
         ),
@@ -215,20 +339,14 @@ def _start_process(cmd: list[str], path: str,
         return None
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+        proc, log = _spawn(cmd, label)
     except OSError as exc:
         errors.append(f"{label}: {exc}")
         return None
-    try:
-        _, err = proc.communicate(timeout=0.4)
-    except subprocess.TimeoutExpired:
+    err = _startup_error(proc, log, 0.4)
+    if err is None:
         return _ProcessRecordingSession(proc, path)
-    detail = (err or b"").decode("utf-8", "replace").strip() or f"exit {proc.returncode}"
-    errors.append(f"{label}: {detail}")
+    errors.append(f"{label}: {err}")
     return None
 
 
@@ -240,13 +358,8 @@ def _start_wf_recorder(rect: QRect, output_path: str | None,
         ["wf-recorder", "-g", geom, "-f", path], path, errors, "wf-recorder")
 
 
-def _start_ffmpeg_x11(rect: QRect, output_path: str | None,
-                      errors: list[str]) -> RecordingSession | None:
-    if on_wayland():
-        return None
-    if shutil.which("ffmpeg") is None:
-        return None
-    display = os.environ.get("DISPLAY") or ":0"
+def _x11_pixel_rect(rect: QRect) -> QRect:
+    """X11 grabs use device pixels; convert from Qt's logical coords."""
     app = QGuiApplication.instance()
     dpr = 1.0
     if app is not None:
@@ -254,10 +367,21 @@ def _start_ffmpeg_x11(rect: QRect, output_path: str | None,
         if screens:
             dpr = max(s.devicePixelRatio() for s in screens)
     if abs(dpr - 1.0) > 0.01:
-        rect = even_rect(QRect(
+        return even_rect(QRect(
             int(rect.x() * dpr), int(rect.y() * dpr),
             int(rect.width() * dpr), int(rect.height() * dpr),
         ))
+    return rect
+
+
+def _start_ffmpeg_x11(rect: QRect, output_path: str | None,
+                      errors: list[str]) -> RecordingSession | None:
+    if on_wayland():
+        return None
+    if shutil.which("ffmpeg") is None:
+        return None
+    display = os.environ.get("DISPLAY") or ":0"
+    rect = _x11_pixel_rect(rect)
     path = _default_path("mp4", output_path)
     grab = f"{display}+{rect.x()},{rect.y()}"
     cmd = [
@@ -273,18 +397,48 @@ def _start_ffmpeg_x11(rect: QRect, output_path: str | None,
     return _start_process(cmd, path, errors, "ffmpeg")
 
 
+def _start_gst_x11(rect: QRect, output_path: str | None,
+                   errors: list[str]) -> RecordingSession | None:
+    """X11 region via GStreamer ximagesrc (no ffmpeg needed, e.g. the snap)."""
+    if on_wayland():
+        return None
+    if shutil.which("gst-launch-1.0") is None:
+        return None
+    rect = _x11_pixel_rect(rect)
+    path = _default_path("webm", output_path)
+    cmd = [
+        "gst-launch-1.0", "-e", "-q",
+        "ximagesrc", f"startx={rect.x()}", f"starty={rect.y()}",
+        f"endx={rect.x() + rect.width() - 1}",
+        f"endy={rect.y() + rect.height() - 1}",
+        "use-damage=false", "show-pointer=true",
+        "!", "video/x-raw,framerate=30/1",
+        *_vp8_webm_tail(path),
+    ]
+    return _start_process(cmd, path, errors, "gst-x11")
+
+
+def record_backends():
+    """Backends to try, in order, for this session."""
+    if in_sandbox():
+        if not on_wayland():
+            return (_start_gst_x11, _start_ffmpeg_x11)
+        if prefer_grim():
+            return (_start_wf_recorder, _start_portal_gst)
+        return (_start_portal_gst, _start_wf_recorder)
+    if is_gnome():
+        return (_start_mutter_gst, _start_gnome_shell, _start_portal_gst,
+                _start_wf_recorder, _start_ffmpeg_x11, _start_gst_x11)
+    # Raspberry Pi OS / Sway / Hyprland: wf-recorder talks to the compositor.
+    return (_start_wf_recorder, _start_mutter_gst, _start_gnome_shell,
+            _start_portal_gst, _start_ffmpeg_x11, _start_gst_x11)
+
+
 def start_region_recording(rect: QRect, output_path: str | None = None) -> RecordingSession:
     """Start recording `rect` (virtual logical coords) to a file under ~/Videos."""
     rect = even_rect(rect)
     errors: list[str] = []
-    if is_gnome():
-        backends = (_start_mutter_gst, _start_gnome_shell, _start_wf_recorder,
-                    _start_ffmpeg_x11)
-    else:
-        # Raspberry Pi OS / Sway / Hyprland: wf-recorder talks to the compositor.
-        backends = (_start_wf_recorder, _start_mutter_gst, _start_gnome_shell,
-                    _start_ffmpeg_x11)
-    for backend in backends:
+    for backend in record_backends():
         try:
             session = backend(rect, output_path, errors)
         except RecordError:

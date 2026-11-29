@@ -68,6 +68,19 @@
   </supports>
 
   <releases>
+    <release version="1.3.0" date="2026-11-27">
+      <description>
+        <p>Snap Store release and fixes:</p>
+        <ul>
+          <li>Screen capture and recording through the desktop's screen-sharing portal, so QuickSnipp works as a sandboxed snap and records on KDE Plasma</li>
+          <li>Recordings show the mouse pointer again</li>
+          <li>The eraser keeps working on marks drawn before a crop</li>
+          <li>Undo also rolls back the step-badge number; Ctrl+Y redoes</li>
+          <li>Save and recordings use your real, localised Pictures and Videos folders</li>
+          <li>Long recordings no longer risk stalling on encoder warnings</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-09-10">
       <description>
         <p>Region video recording:</p>

@@ -131,6 +131,8 @@ class Canvas(QWidget):
     """1:1 image canvas with pen / line / arrow / rect / text / crop / eraser tools."""
 
     MAX_HISTORY = 15
+    # Each step keeps two full images; a dual-4K snip is ~66 MB per copy.
+    MAX_HISTORY_BYTES = 512 * 1024 * 1024
 
     image_changed = pyqtSignal()
     zoom_changed = pyqtSignal(float)
@@ -168,8 +170,9 @@ class Canvas(QWidget):
         self._crop_anchor: QPoint | None = None
         self._crop_orig: QRect | None = None
         self._move_offset: QPoint | None = None
-        self._undo: list[tuple[QImage, QImage]] = []
-        self._redo: list[tuple[QImage, QImage]] = []
+        # (base, image, step_counter) snapshots
+        self._undo: list[tuple[QImage, QImage, int]] = []
+        self._redo: list[tuple[QImage, QImage, int]] = []
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -252,31 +255,45 @@ class Canvas(QWidget):
 
     # --- undo / redo ----------------------------------------------------
 
+    def _snapshot(self) -> tuple[QImage, QImage, int]:
+        return (self._base.copy(), self._image.copy(), self.step_counter)
+
+    def _restore(self, snap: tuple[QImage, QImage, int]):
+        self._base, self._image, self.step_counter = snap
+        self._refresh_size()
+        self.update()
+        self.image_changed.emit()
+
+    def _trim_history(self, stack: list):
+        while len(stack) > self.MAX_HISTORY:
+            stack.pop(0)
+        while len(stack) > 1 and self.history_bytes(stack) > self.MAX_HISTORY_BYTES:
+            stack.pop(0)
+
+    @staticmethod
+    def history_bytes(stack: list) -> int:
+        return sum(base.sizeInBytes() + img.sizeInBytes()
+                   for base, img, _ in stack)
+
     def _push_undo(self):
         if self._image is None or self._base is None:
             return
-        self._undo.append((self._base.copy(), self._image.copy()))
-        if len(self._undo) > self.MAX_HISTORY:
-            self._undo.pop(0)
+        self._undo.append(self._snapshot())
+        self._trim_history(self._undo)
         self._redo.clear()
 
     def undo(self):
         if not self._undo or self._image is None:
             return
-        self._redo.append((self._base.copy(), self._image.copy()))
-        self._base, self._image = self._undo.pop()
-        self._refresh_size()
-        self.update()
-        self.image_changed.emit()
+        self._redo.append(self._snapshot())
+        self._restore(self._undo.pop())
 
     def redo(self):
         if not self._redo or self._image is None:
             return
-        self._undo.append((self._base.copy(), self._image.copy()))
-        self._base, self._image = self._redo.pop()
-        self._refresh_size()
-        self.update()
-        self.image_changed.emit()
+        self._undo.append(self._snapshot())
+        self._trim_history(self._undo)
+        self._restore(self._redo.pop())
 
     # --- painting -----------------------------------------------------------
 
@@ -678,9 +695,14 @@ class Canvas(QWidget):
                 or r.height() < self.MIN_CROP):
             self._clear_crop()
             return
+        r = r.intersected(self._image.rect())
         self._push_undo()
-        self.set_image(self._image.copy(r.intersected(self._image.rect())),
-                       clear_history=False)
+        # Crop the clean background too, so the eraser can still remove
+        # annotations drawn before the crop.
+        base = self._base.copy(r) if self._base is not None else None
+        self.set_image(self._image.copy(r), clear_history=False)
+        if base is not None:
+            self._base = base
         self.modified.emit()
 
     def _clear_crop(self):
