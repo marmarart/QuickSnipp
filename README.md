@@ -19,7 +19,8 @@ cd QuickSnipp
   the drag can cross monitors freely.
 - **⏺ Video** records a region: drag a box, click **Record**, then **Stop**.
   Saved as WebM under `~/Videos` on GNOME (Mutter + GStreamer). Fallbacks:
-  `wf-recorder` on wlroots, `ffmpeg` x11grab on X11.
+  the ScreenCast portal (KDE, snap), `wf-recorder` on wlroots, `ffmpeg` or
+  GStreamer on X11.
 - Edit before you share:
   - **✏ Pen** & **🖍 Highlighter** (semi-transparent marker).
   - **⌫ Eraser** (removes drawings / text / shapes only — snip underneath stays).
@@ -65,7 +66,9 @@ cd QuickSnipp
 Update later: `git pull` then `./install.sh`.  
 Remove launcher only: `./uninstall.sh`.
 
-Experimental Snap builds: [SNAP.md](SNAP.md).
+**Snap / Ubuntu App Center:** `sudo snap install quicksnipp` once it is
+published. It is a strictly confined snap that captures through the desktop's
+screen-sharing portal. Details and publishing steps: [SNAP.md](SNAP.md).
 
 ---
 
@@ -121,6 +124,7 @@ Experimental Snap builds: [SNAP.md](SNAP.md).
 | `./run.sh -d 3 -s` | Wait 3 seconds before capturing (great for tooltips & menus) |
 | `./run.sh -o shot.png` | Capture and save directly to `shot.png` |
 | `./run.sh -r -o clip.webm` | Record a region and save to `clip.webm` |
+| `./run.sh --check` | Show which capture/record tools work on this machine |
 
 ---
 
@@ -168,9 +172,10 @@ Screen capture uses your session’s D-Bus APIs (XDG portal, GNOME Mutter
 ScreenCast). The compositor can still show a permission prompt. Nothing is
 sent off the machine.
 
-**Recommended install for everyone:** clone from GitHub and run `./install.sh`
-(see [INSTALL.md](INSTALL.md)). It is **not** on Flathub or the Snap Store yet —
-those sandboxes make region capture/recording harder without extra permissions.
+**Install:** clone from GitHub and run `./install.sh` (see
+[INSTALL.md](INSTALL.md)), or use the sandboxed snap ([SNAP.md](SNAP.md)). The
+snap reaches the screen only through the desktop's screen-sharing portal, so
+the desktop asks once which screen to share.
 
 ## 💡 Notes
 

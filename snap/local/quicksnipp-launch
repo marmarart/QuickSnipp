@@ -1,25 +1,30 @@
 #!/bin/sh
-# Launcher inside the snap. Classic confinement still uses $SNAP for our
-# bundled Python/Qt/GStreamer, but can talk to the host session bus
-# (Mutter ScreenCast / portals) like the native app.
+# QuickSnipp launcher inside the strict snap. Runs after the gnome
+# extension's gpu-2404-wrapper and desktop-launch, so these exports win.
+#
+# Point GStreamer and the PipeWire client library at the copies shipped in
+# the snap: the portal hands us a PipeWire connection and gst-launch reads
+# the screen from it.
 set -e
 
-SNAP="${SNAP:-}"
-TRIPLET=""
-for d in "$SNAP"/usr/lib/*-linux-gnu; do
-    if [ -d "$d" ]; then
-        TRIPLET=$(basename "$d")
-        break
-    fi
-done
-
-export PYTHONPATH="${SNAP}/lib/quicksnipp-src${PYTHONPATH:+:$PYTHONPATH}"
-if [ -n "$TRIPLET" ]; then
-    export QT_PLUGIN_PATH="${SNAP}/usr/lib/${TRIPLET}/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-    export GI_TYPELIB_PATH="${SNAP}/usr/lib/${TRIPLET}/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
-    export GST_PLUGIN_PATH="${SNAP}/usr/lib/${TRIPLET}/gstreamer-1.0${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}"
-    export LD_LIBRARY_PATH="${SNAP}/usr/lib/${TRIPLET}:${SNAP}/lib/${TRIPLET}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+TRIPLET="${SNAP_LAUNCHER_ARCH_TRIPLET:-}"
+if [ -z "$TRIPLET" ]; then
+    for d in "$SNAP"/usr/lib/*-linux-gnu; do
+        if [ -d "$d" ]; then
+            TRIPLET=$(basename "$d")
+            break
+        fi
+    done
 fi
-export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+LIB="$SNAP/usr/lib/$TRIPLET"
 
-exec python3 -m quicksnipp.main "$@"
+export GST_PLUGIN_SYSTEM_PATH="$LIB/gstreamer-1.0"
+export GST_PLUGIN_SCANNER="$LIB/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
+GST_CACHE="${SNAP_USER_DATA:-$HOME}/.cache/gstreamer-1.0"
+mkdir -p "$GST_CACHE" 2>/dev/null || true
+export GST_REGISTRY="$GST_CACHE/registry.$TRIPLET.bin"
+export PIPEWIRE_MODULE_DIR="$LIB/pipewire-0.3"
+export SPA_PLUGIN_DIR="$LIB/spa-0.2"
+export PIPEWIRE_CONFIG_DIR="$SNAP/usr/share/pipewire"
+
+exec "$SNAP/bin/python3" -m quicksnipp.main "$@"

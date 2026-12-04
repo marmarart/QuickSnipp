@@ -3,6 +3,11 @@
 QuickSnipp is free and open source ([MIT](LICENSE)).  
 Anyone can install it from GitHub — **no Flathub / Snap Store required**.
 
+> **Ubuntu App Center / Snap:** once published, `sudo snap install quicksnipp`
+> (or search *QuickSnipp* in App Center). The snap is sandboxed and asks
+> once which screen to share. See [SNAP.md](SNAP.md). The Git install below
+> needs no prompt on GNOME.
+
 It runs from a folder on your machine. Screen capture uses your desktop’s normal
 permission prompt the first time (same idea as the built-in screenshot tool).
 

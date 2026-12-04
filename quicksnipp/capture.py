@@ -9,12 +9,17 @@ import shutil
 import subprocess
 import tempfile
 
-from PyQt6.QtCore import QEventLoop, QObject, QRect, QTimer, QUrl, pyqtSlot
-from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusVariant
-from PyQt6.QtGui import QGuiApplication, QImage, QPainter
+from PyQt6.QtCore import QRect, QUrl
+from PyQt6.QtDBus import QDBusConnection
+from PyQt6.QtGui import QColor, QGuiApplication, QImage, QPainter
 
-from .mutter import MutterError, start_area_stream
+from .mutter import (MUTTER_CURSOR_HIDDEN, PORTAL_CURSOR_HIDDEN, MutterError,
+                     PortalCancelled, PortalError, PortalScreenCast,
+                     PortalUnavailable, portal_request, start_area_stream)
 from .session_env import (
+    in_flatpak,
+    in_sandbox,
+    in_snap,
     is_gnome,
     on_wayland,
     prefer_grim,
@@ -26,6 +31,10 @@ class CaptureError(RuntimeError):
     pass
 
 
+class CaptureCancelled(CaptureError):
+    """The user closed the desktop's screen-sharing dialog."""
+
+
 def _load(path: str):
     img = QImage(path)
     try:
@@ -35,84 +44,37 @@ def _load(path: str):
     return img if not img.isNull() else None
 
 
-_PORTAL_BUS = "org.freedesktop.portal.Desktop"
-_PORTAL_PATH = "/org/freedesktop/portal/desktop"
-
-
-class _PortalResponse(QObject):
-    """Collects the portal Request::Response signal into a QEventLoop.
-
-    The slot receives the raw QDBusMessage: QtDBus drops signals whose
-    demarshalled types don't exactly match the slot signature (the real
-    signal is `u a{sv}`), so we parse the arguments ourselves.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self.loop = QEventLoop()
-        self.request_path: str | None = None
-        self.uri: str | None = None
-        self.code: int | None = None
-        self.done = False
-
-    @pyqtSlot("QDBusMessage")
-    def on_response(self, message):
-        if self.request_path and message.path() != self.request_path:
-            return  # another app's portal request
-        args = message.arguments()
-        if args:
-            try:
-                self.code = int(args[0])
-            except (TypeError, ValueError):
-                self.code = None
-        if len(args) == 2 and args[0] == 0 and isinstance(args[1], dict):
-            uri = args[1].get("uri")
-            self.uri = str(uri) if uri else None
-        self.done = True
-        self.loop.quit()
+def _unlink_quiet(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def _capture_portal():
-    """XDG desktop portal Screenshot (the standard Wayland API, silent)."""
+    """XDG desktop portal Screenshot (silent once the desktop allows it)."""
     bus = QDBusConnection.sessionBus()
     if not bus.isConnected():
         return None
-
-    handler = _PortalResponse()
-    # Signal sender is the portal's *unique* bus name, so match any sender
-    # and filter on the request object path instead.
-    if not bus.connect(None, None, "org.freedesktop.portal.Request",
-                       "Response", handler.on_response):
+    try:
+        results = portal_request(
+            bus, "org.freedesktop.portal.Screenshot", "Screenshot",
+            [""], {"interactive": False})
+    except PortalUnavailable:
         return None
-
-    msg = QDBusMessage.createMethodCall(
-        _PORTAL_BUS, _PORTAL_PATH,
-        "org.freedesktop.portal.Screenshot", "Screenshot",
-    )
-    msg.setArguments(["", {"interactive": QDBusVariant(False)}])
-    reply = bus.call(msg)
-    if reply.type() == QDBusMessage.MessageType.ErrorMessage or not reply.arguments():
-        bus.disconnect(None, None, "org.freedesktop.portal.Request",
-                       "Response", handler.on_response)
-        err = reply.errorMessage() or reply.errorName() or "empty reply"
-        raise CaptureError(err)
-
-    handler.request_path = str(reply.arguments()[0])
-    QTimer.singleShot(20000, handler.loop.quit)  # safety timeout
-    handler.loop.exec()
-    bus.disconnect(None, None, "org.freedesktop.portal.Request",
-                   "Response", handler.on_response)
-    if not handler.done:
-        raise CaptureError("screenshot portal timed out")
-    if not handler.uri:
-        raise CaptureError(
-            f"screenshot portal returned no image (code={handler.code})")
-    path = QUrl(handler.uri).toLocalFile()
+    except PortalError as exc:
+        raise CaptureError(str(exc)) from exc
+    uri = results.get("uri")
+    if not uri:
+        raise CaptureError("screenshot portal returned no image")
+    path = QUrl(str(uri)).toLocalFile()
     return _load(path) if path else None
 
 
 def _capture_gnome_shell():
     """GNOME Shell's private D-Bus screenshot API (silent, all monitors)."""
+    from PyQt6.QtDBus import QDBusMessage
+
     bus = QDBusConnection.sessionBus()
     if not bus.isConnected():
         return None
@@ -127,15 +89,47 @@ def _capture_gnome_shell():
     msg.setArguments([False, False, path])  # include_cursor, flash, filename
     reply = bus.call(msg)  # default mode is blocking
     if reply.type() == QDBusMessage.MessageType.ErrorMessage:
+        _unlink_quiet(path)
         raise CaptureError(reply.errorMessage() or reply.errorName())
     args = reply.arguments()
     if not args or not args[0]:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+        _unlink_quiet(path)
         return None
     return _load(path)
+
+
+def _grab_pipewire_png(node, fd: int | None = None, timeout: float = 8.0) -> QImage:
+    """Save one frame of a PipeWire stream with gst-launch and load it.
+
+    ``fd`` is a portal PipeWire connection (sandbox); without it the stream
+    is looked up on the user's default PipeWire daemon (Mutter).
+    """
+    out_fd, path = tempfile.mkstemp(suffix=".png", prefix="quicksnipp-")
+    os.close(out_fd)
+    src = ["pipewiresrc"]
+    if fd is not None:
+        src.append(f"fd={fd}")
+    src += [f"path={node}", "num-buffers=1", "do-timestamp=true",
+            "keepalive-time=1000", "resend-last=true"]
+    cmd = ["gst-launch-1.0", "-q", *src,
+           "!", "videoconvert", "!", "pngenc",
+           "!", "filesink", f"location={path}"]
+    try:
+        proc = subprocess.run(
+            cmd, check=False, timeout=timeout,
+            pass_fds=(fd,) if fd is not None else (),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except (subprocess.SubprocessError, OSError) as exc:
+        _unlink_quiet(path)
+        raise CaptureError(str(exc)) from exc
+    if proc.returncode != 0 or not os.path.isfile(path) or os.path.getsize(path) < 32:
+        detail = (proc.stderr or b"").decode("utf-8", "replace").strip()
+        _unlink_quiet(path)
+        raise CaptureError(detail or f"gst-launch exit {proc.returncode}")
+    img = _load(path)
+    if img is None:
+        raise CaptureError("could not read the captured frame")
+    return img
 
 
 def _capture_mutter():
@@ -156,44 +150,81 @@ def _capture_mutter():
     rect = QRect(int(virt.x()), int(virt.y()), int(w), int(h))
 
     try:
-        stream = start_area_stream(rect)
+        stream = start_area_stream(
+            rect, cursor_mode=MUTTER_CURSOR_HIDDEN, is_recording=False)
     except MutterError as exc:
         msg = str(exc)
         if "mutter not available" in msg:
             return None
         raise CaptureError(msg) from exc
-
-    fd, path = tempfile.mkstemp(suffix=".png", prefix="quicksnipp-")
-    os.close(fd)
-    cmd = [
-        "gst-launch-1.0", "-q",
-        "pipewiresrc", f"path={stream.node}",
-        "num-buffers=1", "do-timestamp=true",
-        "keepalive-time=1000", "resend-last=true",
-        "!", "videoconvert",
-        "!", "pngenc",
-        "!", "filesink", f"location={path}",
-    ]
     try:
-        proc = subprocess.run(
-            cmd, check=False, timeout=8,
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    except (subprocess.SubprocessError, OSError) as exc:
+        return _grab_pipewire_png(stream.node)
+    finally:
         stream.stop()
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+
+
+def stitch_frames(frames, virtual: QRect | None) -> QImage | None:
+    """Place per-monitor frames at their logical positions in one image.
+
+    ``frames`` is a list of (logical QRect or None, QImage). The result keeps
+    the monitors' pixel density so the overlay's uniform scale still holds.
+    Monitors the user did not share stay black.
+    """
+    frames = [(r, img) for r, img in frames if img is not None and not img.isNull()]
+    if not frames:
+        return None
+    placed = [(r, img) for r, img in frames if r is not None and not r.isEmpty()]
+    if len(frames) == 1 and (not placed or virtual is None
+                             or placed[0][0] == virtual):
+        return frames[0][1]
+    if not placed or virtual is None or virtual.isEmpty():
+        return frames[0][1]
+    scale = max(img.width() / r.width() for r, img in placed)
+    out = QImage(max(1, int(round(virtual.width() * scale))),
+                 max(1, int(round(virtual.height() * scale))),
+                 QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(QColor(0, 0, 0))
+    painter = QPainter(out)
+    for r, img in placed:
+        target = QRect(int(round((r.x() - virtual.x()) * scale)),
+                       int(round((r.y() - virtual.y()) * scale)),
+                       int(round(r.width() * scale)),
+                       int(round(r.height() * scale)))
+        painter.drawImage(target, img)
+    painter.end()
+    return out
+
+
+def _capture_portal_screencast():
+    """Still frame(s) through the ScreenCast portal (strict snap / Flatpak).
+
+    The first use shows the desktop's "share screen" dialog; the selection is
+    remembered with a restore token, so later snips are silent. No file is
+    left behind (unlike the Screenshot portal, which writes a PNG).
+    """
+    if shutil.which("gst-launch-1.0") is None:
+        return None
+    try:
+        cast = PortalScreenCast.start(cursor_mode=PORTAL_CURSOR_HIDDEN)
+    except PortalUnavailable:
+        return None
+    except PortalCancelled as exc:
+        raise CaptureCancelled("Screen sharing was cancelled") from exc
+    except PortalError as exc:
         raise CaptureError(str(exc)) from exc
-    stream.stop()
-    if proc.returncode != 0 or not os.path.isfile(path) or os.path.getsize(path) < 32:
-        detail = (proc.stderr or b"").decode("utf-8", "replace").strip()
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-        raise CaptureError(detail or f"gst-launch exit {proc.returncode}")
-    return _load(path)
+    frames = []
+    try:
+        for stream in cast.streams:
+            fd = cast.open_pipewire_remote()
+            try:
+                frames.append((stream.rect(), _grab_pipewire_png(stream.node, fd)))
+            finally:
+                os.close(fd)
+    except PortalError as exc:
+        raise CaptureError(str(exc)) from exc
+    finally:
+        cast.close()
+    return stitch_frames(frames, virtual_desktop())
 
 
 def _capture_tool(argv):
@@ -211,10 +242,7 @@ def _capture_tool(argv):
             stderr=subprocess.DEVNULL,
         )
     except (subprocess.SubprocessError, OSError):
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+        _unlink_quiet(path)
         return None
     return _load(path)
 
@@ -272,28 +300,42 @@ def _flatpak_app_id():
     return None
 
 
-def capture_full_desktop() -> QImage:
-    errors = []
+def capture_backends():
+    """Backends to try, in order, for this session."""
+    if in_sandbox():
+        # Strict snap / Flatpak: compositor-private APIs are blocked, only
+        # portals (and wlroots' screencopy via grim, X11 grabs) work.
+        if not on_wayland():
+            return (_capture_x11, _capture_portal)
+        if prefer_grim():
+            return (_capture_grim, _capture_portal_screencast, _capture_portal)
+        return (_capture_portal_screencast, _capture_portal, _capture_grim)
     if on_wayland():
         if is_gnome():
-            backends = (_capture_portal, _capture_gnome_shell, _capture_mutter,
-                        _capture_grim, _capture_gnome_screenshot,
-                        _capture_spectacle, _capture_x11)
-        elif prefer_grim():
+            return (_capture_portal, _capture_gnome_shell, _capture_mutter,
+                    _capture_portal_screencast, _capture_grim,
+                    _capture_gnome_screenshot, _capture_spectacle,
+                    _capture_x11)
+        if prefer_grim():
             # Raspberry Pi OS / wlroots: skip GNOME APIs that hang or deny.
-            backends = (_capture_grim, _capture_portal, _capture_spectacle,
-                        _capture_gnome_screenshot, _capture_x11)
-        else:
-            backends = (_capture_portal, _capture_grim, _capture_spectacle,
-                        _capture_mutter, _capture_gnome_screenshot,
-                        _capture_x11)
-    else:
-        backends = (_capture_portal, _capture_x11, _capture_spectacle,
-                    _capture_gnome_screenshot, _capture_gnome_shell,
-                    _capture_mutter)
-    for backend in backends:
+            return (_capture_grim, _capture_portal, _capture_spectacle,
+                    _capture_gnome_screenshot, _capture_portal_screencast,
+                    _capture_x11)
+        return (_capture_portal, _capture_grim, _capture_spectacle,
+                _capture_mutter, _capture_portal_screencast,
+                _capture_gnome_screenshot, _capture_x11)
+    return (_capture_portal, _capture_x11, _capture_spectacle,
+            _capture_gnome_screenshot, _capture_gnome_shell,
+            _capture_mutter)
+
+
+def capture_full_desktop() -> QImage:
+    errors = []
+    for backend in capture_backends():
         try:
             img = backend()
+        except CaptureCancelled:
+            raise
         except Exception as exc:  # noqa: BLE001 - collect and try next backend
             errors.append(f"{backend.__name__}: {exc}")
             continue
@@ -301,8 +343,12 @@ def capture_full_desktop() -> QImage:
             return img
     detail = "; ".join(errors) or "no working backend found"
     hint = ""
-    app_id = _flatpak_app_id()
-    if app_id and on_wayland():
+    if in_snap() and on_wayland():
+        hint = ("\n\nQuickSnipp asks the desktop to share your screen. If no "
+                "dialog appeared, make sure xdg-desktop-portal is running and "
+                "gst-launch is available (run `quicksnipp --check`).")
+    elif in_flatpak() and on_wayland():
+        app_id = _flatpak_app_id() or "io.github.marmarart.QuickSnipp"
         # GNOME's portal rejects silent screenshots until the user grants
         # the screenshot permission once; tell them how.
         hint = (f"\n\nIf you just installed QuickSnipp, grant the screenshot "

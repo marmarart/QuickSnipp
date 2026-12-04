@@ -24,7 +24,7 @@ cat > "$DESKTOP_DIR/quicksnipp.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=QuickSnipp
-Comment=Fast snipping tool — capture, annotate, copy, record (1.2.0)
+Comment=Fast snipping tool — capture, annotate, copy, record (1.3.0)
 Exec=$APP_DIR/run.sh %U
 TryExec=$APP_DIR/run.sh
 Path=$APP_DIR

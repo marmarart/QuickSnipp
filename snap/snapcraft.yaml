@@ -1,23 +1,41 @@
 name: quicksnipp
 base: core24
-version: "1.2.0"
+version: "1.3.0"
+title: QuickSnipp
 summary: Fast snipping tool — capture, annotate, copy, record
 description: |
-  QuickSnipp captures a screen region, lets you annotate it, and copies
-  it to the clipboard. Video mode records a selected rectangle to ~/Videos.
+  QuickSnipp captures any part of the screen, lets you mark it up, and copies
+  it straight to the clipboard. Nothing is written to disk unless you press
+  Save.
 
-  This snap uses classic confinement so GNOME ScreenCast (still frames
-  and region video) can talk to the session compositor. Strict sandbox
-  snaps cannot use those APIs reliably.
+  Annotate before you share:
 
-  Source: https://github.com/marmarart/QuickSnipp
+  * Pen, highlighter, and an eraser that removes only your marks
+  * Arrows, lines, rectangles, circles and numbered step badges
+  * Text, crop, and pixelate to hide passwords or personal details
+  * Zoom, undo/redo, and paste or drop existing images to annotate them
+
+  Video mode records a selected area of the screen to WebM in your Videos
+  folder.
+
+  Screen access goes through your desktop's screen-sharing portal. The first
+  time you snip, the desktop asks which screen to share: choose all monitors
+  and QuickSnipp remembers the choice.
+
+  QuickSnipp works offline: no network access, no accounts, no telemetry.
 license: MIT
 website: https://github.com/marmarart/QuickSnipp
 issues: https://github.com/marmarart/QuickSnipp/issues
 contact: https://github.com/marmarart/QuickSnipp/issues
 source-code: https://github.com/marmarart/QuickSnipp
-grade: devel
-confinement: classic
+icon: snap/gui/icon.svg
+grade: stable
+# Strict: the Snap Store does not grant classic confinement to screenshot
+# tools. Capture and recording use the XDG ScreenCast portal instead.
+confinement: strict
+# lzo decompresses faster than xz: noticeably quicker start from a hotkey.
+compression: lzo
+
 platforms:
   amd64:
     build-on: [amd64]
@@ -28,55 +46,54 @@ platforms:
 
 apps:
   quicksnipp:
-    command: bin/quicksnipp
+    command: bin/quicksnipp-launch
     desktop: share/applications/quicksnipp.desktop
-    environment:
-      # Prefer the snap's Qt platform plugins; fall back to host Wayland/X11.
-      QT_QPA_PLATFORM: wayland;xcb
+    # Desktop integration, fonts, themes and Mesa (gpu-2404).
+    extensions: [gnome]
+    plugs:
+      - desktop          # XDG portals: ScreenCast, Screenshot, file chooser
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - home             # save to ~/Pictures and ~/Videos, open dropped images
 
 parts:
   quicksnipp:
-    plugin: nil
+    plugin: python
     source: .
-    source-type: local
-    override-build: |
-      set -e
-      mkdir -p "${CRAFT_PART_INSTALL}/lib/quicksnipp-src"
-      cp -a quicksnipp "${CRAFT_PART_INSTALL}/lib/quicksnipp-src/"
-      find "${CRAFT_PART_INSTALL}/lib/quicksnipp-src" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
-      install -Dm755 "${CRAFT_PROJECT_DIR}/snap/local/quicksnipp-launch" \
-        "${CRAFT_PART_INSTALL}/bin/quicksnipp"
-      install -Dm644 "${CRAFT_PROJECT_DIR}/snap/gui/quicksnipp.desktop" \
-        "${CRAFT_PART_INSTALL}/share/applications/quicksnipp.desktop"
-      install -Dm644 "${CRAFT_PROJECT_DIR}/snap/gui/icon.svg" \
-        "${CRAFT_PART_INSTALL}/share/icons/hicolor/scalable/apps/io.github.marmarart.QuickSnipp.svg"
+    # The same PyQt6/Qt build QuickSnipp is developed and tested against.
+    # Ubuntu 24.04's python3-pyqt6 is Qt 6.4, which lacks the colour-scheme
+    # API used to follow the system light/dark theme.
+    python-packages:
+      - PyQt6==6.11.0
     stage-packages:
-      - python3
-      - python3-pyqt6
-      - python3-pyqt6.qtsvg
-      - qt6-wayland
-      - libqt6gui6
-      - libqt6widgets6
-      - libqt6dbus6
-      - libqt6waylandclient6
+      # Portal capture and recording: PipeWire stream → GStreamer.
       - gstreamer1.0-tools
       - gstreamer1.0-plugins-base
       - gstreamer1.0-plugins-good
-      - gstreamer1.0-plugins-ugly
-      - gstreamer1.0-libav
       - gstreamer1.0-pipewire
-      - libgstreamer1.0-0
-      - ffmpeg
+      - libpipewire-0.3-modules
+      - libspa-0.2-modules
+      # Still capture on wlroots desktops (Raspberry Pi OS labwc, Sway).
       - grim
-      - libgl1
-      - libegl1
-      - libxkbcommon0
+      # Qt's X11 (xcb) platform plugin, for X11 sessions.
       - libxcb-cursor0
       - libxcb-icccm4
       - libxcb-image0
       - libxcb-keysyms1
-      - libxcb-randr0
       - libxcb-render-util0
       - libxcb-shape0
       - libxcb-xinerama0
       - libxcb-xkb1
+      - libxkbcommon-x11-0
+    override-build: |
+      craftctl default
+      install -Dm755 "$CRAFT_PROJECT_DIR/snap/local/quicksnipp-launch" \
+        "$CRAFT_PART_INSTALL/bin/quicksnipp-launch"
+      install -Dm644 "$CRAFT_PROJECT_DIR/snap/gui/quicksnipp.desktop" \
+        "$CRAFT_PART_INSTALL/share/applications/quicksnipp.desktop"
+    prime:
+      - -usr/share/doc
+      - -usr/share/man
+      - -usr/share/lintian

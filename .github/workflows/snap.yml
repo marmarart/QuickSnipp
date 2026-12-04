@@ -3,12 +3,13 @@ name: Build snap
 on:
   workflow_dispatch:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
     paths:
       - "snap/**"
       - "quicksnipp/**"
-      - "packaging/**"
+      - "pyproject.toml"
       - ".github/workflows/snap.yml"
 
 jobs:
@@ -22,11 +23,33 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    env:
+      # Settings → Secrets → Actions → SNAPCRAFT_STORE_CREDENTIALS
+      # (from `snapcraft export-login --snaps=quicksnipp --channels=edge -`).
+      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
       - uses: snapcore/action-build@v1
         id: build
-      - uses: actions/upload-artifact@v4
+
+      # Install the strict snap and run its self-check: Qt loads, the editor
+      # window builds, and every GStreamer element the capture/record
+      # pipelines need is present inside the snap.
+      - name: Smoke-test the snap
+        run: |
+          sudo snap install --dangerous "${{ steps.build.outputs.snap }}"
+          snap connections quicksnipp
+          QT_QPA_PLATFORM=offscreen snap run quicksnipp --check
+
+      - uses: actions/upload-artifact@v7
         with:
           name: quicksnipp-snap-${{ matrix.arch }}
           path: ${{ steps.build.outputs.snap }}
+
+      - name: Publish to the edge channel
+        if: startsWith(github.ref, 'refs/tags/v') && env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        uses: snapcore/action-publish@v1
+        with:
+          snap: ${{ steps.build.outputs.snap }}
+          release: edge
