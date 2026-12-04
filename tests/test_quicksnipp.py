@@ -27,7 +27,8 @@ from quicksnipp.mutter import (PortalError, PortalStream, crop_in_stream,
                                pick_stream, request_path)
 from quicksnipp.record import even_rect, RecordError
 from quicksnipp.session_env import (desktop_file_id, desktop_id, is_gnome,
-                                    on_wayland, user_dir, virtual_desktop)
+                                    on_wayland, prefer_grim, user_dir,
+                                    virtual_desktop)
 from quicksnipp.theme import system_prefers_dark, tokens_for_system
 from quicksnipp.icons import icon_for
 
@@ -383,6 +384,38 @@ class TestSandboxEnvironment(unittest.TestCase):
                 self.assertEqual(user_dir("PICTURES"), os.path.join(home, "Bilder"))
                 self.assertEqual(user_dir("VIDEOS"), os.path.join(home, "Videos"))
                 self.assertEqual(desktop_file_id(), "quicksnipp_quicksnipp")
+
+    def test_user_dir_falls_back_to_existing_localised_folder(self):
+        # user-dirs.dirs unreadable (strict `home` plug hides dotfiles).
+        with tempfile.TemporaryDirectory() as home:
+            private = os.path.join(home, "snap", "quicksnipp", "12")
+            os.makedirs(os.path.join(home, "Bilder"))
+            with self._env(SNAP_NAME="quicksnipp", SNAP_REAL_HOME=home,
+                           HOME=private,
+                           XDG_VIDEOS_DIR=os.path.join(private, "Videos")):
+                self.assertEqual(user_dir("PICTURES"),
+                                 os.path.join(home, "Bilder"))
+                # Nothing localised exists: English name in the real home,
+                # never the snap's private HOME.
+                self.assertEqual(user_dir("VIDEOS"),
+                                 os.path.join(home, "Videos"))
+
+    def test_staged_grim_does_not_beat_portal_in_sandbox(self):
+        with self._env(QUICKSNIPP_SANDBOX="1", WAYLAND_DISPLAY="wayland-0",
+                       XDG_CURRENT_DESKTOP="KDE"):
+            with mock.patch("shutil.which", return_value="/snap/bin/grim"):
+                self.assertFalse(prefer_grim())
+                self.assertIs(capture_mod.capture_backends()[0],
+                              capture_mod._capture_portal_screencast)
+                self.assertIs(record_mod.record_backends()[0],
+                              record_mod._start_portal_gst)
+
+    def test_wlroots_desktop_still_uses_grim_in_sandbox(self):
+        with self._env(QUICKSNIPP_SANDBOX="1", WAYLAND_DISPLAY="wayland-0",
+                       XDG_CURRENT_DESKTOP="labwc:wlroots"):
+            self.assertTrue(prefer_grim())
+            self.assertIs(capture_mod.capture_backends()[0],
+                          capture_mod._capture_grim)
 
     def test_native_desktop_file_id(self):
         with self._env():

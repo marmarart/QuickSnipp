@@ -36,7 +36,13 @@ def prefer_grim() -> bool:
         return False
     keys = ("labwc", "wayfire", "sway", "hyprland", "wlroots", "river",
             "lxqt", "lxde")
-    return any(k in d for k in keys) or shutil.which("grim") is not None
+    if any(k in d for k in keys):
+        return True
+    # A snap stages grim for wlroots desktops only. Its mere presence must
+    # not make it win over the ScreenCast portal on other desktops.
+    if in_sandbox():
+        return False
+    return shutil.which("grim") is not None
 
 
 def virtual_desktop() -> QRect | None:
@@ -100,6 +106,18 @@ def cache_dir() -> str:
 
 _USER_DIR_FALLBACK = {"PICTURES": "Pictures", "VIDEOS": "Videos"}
 
+# The snap's `home` plug cannot read hidden files, so ~/.config/user-dirs.dirs
+# may be invisible. Before falling back to English names, look for an
+# existing localised folder in the real home.
+_USER_DIR_LOCALISED = {
+    "PICTURES": ("Pictures", "Bilder", "Images", "Imágenes", "Immagini",
+                 "Imagens", "Afbeeldingen", "Obrazy", "Slike", "Картинки",
+                 "Изображения", "画像", "图片", "圖片"),
+    "VIDEOS": ("Videos", "Vidéos", "Vídeos", "Video", "Videók", "Wideo",
+               "Filmy", "Videozapisi", "Видео", "ビデオ", "视频", "視訊",
+               "Videoer", "Filmer"),
+}
+
 
 def _in_private_snap_home(path: str) -> bool:
     """True for paths under a snap's private $HOME (invisible to the user)."""
@@ -154,4 +172,10 @@ def user_dir(kind: str) -> str:
         os.path.join(home, ".config", "user-dirs.dirs"), home).get(key)
     if parsed and os.path.normpath(parsed) != os.path.normpath(home):
         return parsed
-    return os.path.join(home, _USER_DIR_FALLBACK.get(kind, kind.title()))
+    english = os.path.join(home, _USER_DIR_FALLBACK.get(kind, kind.title()))
+    if not os.path.isdir(english):
+        for name in _USER_DIR_LOCALISED.get(kind, ()):
+            candidate = os.path.join(home, name)
+            if os.path.isdir(candidate):
+                return candidate
+    return english

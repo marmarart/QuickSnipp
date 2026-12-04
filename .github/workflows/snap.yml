@@ -28,7 +28,7 @@ jobs:
       # (from `snapcraft export-login --snaps=quicksnipp --channels=edge -`).
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: snapcore/action-build@v1
         id: build
@@ -42,7 +42,7 @@ jobs:
           snap connections quicksnipp
           QT_QPA_PLATFORM=offscreen snap run quicksnipp --check
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: quicksnipp-snap-${{ matrix.arch }}
           path: ${{ steps.build.outputs.snap }}
